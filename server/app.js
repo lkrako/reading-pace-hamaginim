@@ -1,0 +1,443 @@
+// API request handler. Used by the Vercel function (api/index.js) and by the local dev server.
+import {
+  generateAccessToken, createSession, getSessionUser, destroySession, destroyUserSessions,
+  isStaff, isAdmin, RateLimiter, cleanup,
+} from './auth.js';
+import { newOAuthState, authorizationUrl, exchangeCode } from './google.js';
+import { computeStats, wcpmOf } from './stats.js';
+
+const COOKIE = 'rc_session';
+const OAUTH_COOKIE = 'rc_oauth';
+export const DEFAULT_OWNER_EMAIL = 'lkrako@gmail.com';
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+export const LISTENER_TYPES = ['parent', 'teacher', 'sibling', 'grandparent', 'friend', 'self', 'other'];
+const TOKEN_RE = /^[A-Za-z0-9_-]{32}$/;
+
+class HttpError extends Error {
+  constructor(status, message) { super(message); this.status = status; }
+}
+
+// ---------- helpers ----------
+
+function parseCookies(req) {
+  const out = {};
+  for (const part of String(req.headers.cookie || '').split(';')) {
+    const i = part.indexOf('=');
+    if (i > 0) out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim());
+  }
+  return out;
+}
+
+const clientIp = (req) =>
+  String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.socket?.remoteAddress || 'unknown';
+
+async function readJson(req) {
+  if (!['POST', 'PUT', 'DELETE'].includes(req.method)) return {};
+  const hasBody = Number(req.headers['content-length'] || 0) > 0 || req.headers['transfer-encoding'];
+  if (!hasBody) return {};
+  // Requiring JSON blocks cross-site HTML form posts (CSRF), on top of SameSite=Strict cookies.
+  if (!String(req.headers['content-type'] || '').startsWith('application/json')) throw new HttpError(415, 'נדרש JSON');
+
+  let text, pre;
+  // Vercel's Node runtime may expose an already-parsed body (a getter that throws on bad JSON).
+  try { pre = req.body; } catch { throw new HttpError(400, 'JSON לא תקין'); }
+  if (pre !== undefined) {
+    if (pre && typeof pre === 'object' && !Buffer.isBuffer(pre)) return pre;
+    text = pre == null ? '' : String(pre);
+  } else {
+    const chunks = []; let size = 0;
+    for await (const c of req) {
+      size += c.length;
+      if (size > 100_000) throw new HttpError(413, 'הבקשה גדולה מדי');
+      chunks.push(c);
+    }
+    text = Buffer.concat(chunks).toString('utf8');
+  }
+  if (text.length > 100_000) throw new HttpError(413, 'הבקשה גדולה מדי');
+  try { return text ? JSON.parse(text) : {}; } catch { throw new HttpError(400, 'JSON לא תקין'); }
+}
+
+function send(res, status, body, headers = {}) {
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...headers });
+  res.end(JSON.stringify(body));
+}
+
+function redirect(res, location, cookies = []) {
+  res.writeHead(302, { Location: location, 'Cache-Control': 'no-store', ...(cookies.length ? { 'Set-Cookie': cookies } : {}) });
+  res.end();
+}
+
+const str = (v, max = 200) => {
+  if (v === undefined || v === null) return null;
+  const s = String(v).trim();
+  return s ? s.slice(0, max) : null;
+};
+function int(v, { min = 0, max = 100000, name = 'ערך' } = {}) {
+  if (v === undefined || v === null || v === '') return null;
+  const n = Number(v);
+  if (!Number.isInteger(n) || n < min || n > max) throw new HttpError(400, `${name} לא תקין`);
+  return n;
+}
+const isDate = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(s));
+
+function validateReading(b) {
+  const read_on = str(b.read_on, 10);
+  if (!read_on || !isDate(read_on)) throw new HttpError(400, 'תאריך לא תקין');
+  const listener_type = str(b.listener_type, 20);
+  if (!LISTENER_TYPES.includes(listener_type)) throw new HttpError(400, 'יש לבחור למי הקריא/ה');
+  const minutes = int(b.minutes, { min: 1, max: 600, name: 'מספר דקות' });
+  if (minutes === null) throw new HttpError(400, 'יש להזין מספר דקות');
+  const r = {
+    read_on, listener_type, minutes,
+    listener_name: str(b.listener_name, 80),
+    book_title: str(b.book_title, 150),
+    pages: int(b.pages, { max: 2000, name: 'מספר עמודים' }),
+    timed_words: int(b.timed_words, { min: 1, max: 2000, name: 'מספר מילים' }),
+    timed_seconds: int(b.timed_seconds, { min: 10, max: 600, name: 'זמן הבדיקה' }),
+    errors: int(b.errors, { max: 2000, name: 'מספר שגיאות' }),
+    fluency: int(b.fluency, { min: 1, max: 4, name: 'שטף' }),
+    comprehension: int(b.comprehension, { min: 1, max: 4, name: 'הבנה' }),
+    enjoyment: int(b.enjoyment, { min: 1, max: 3, name: 'הנאה' }),
+    notes: str(b.notes, 1000),
+  };
+  if (r.timed_words !== null && r.timed_seconds === null) r.timed_seconds = 60;
+  if (r.timed_words === null) { r.timed_seconds = null; r.errors = null; }
+  if (r.errors !== null && r.errors > r.timed_words) throw new HttpError(400, 'מספר השגיאות גדול ממספר המילים');
+  return r;
+}
+
+function validateStudent(b) {
+  const first_name = str(b.first_name, 60);
+  const last_name = str(b.last_name, 60);
+  if (!first_name || !last_name) throw new HttpError(400, 'יש להזין שם פרטי ושם משפחה');
+  return {
+    first_name, last_name,
+    grade: str(b.grade, 20),
+    class_name: str(b.class_name, 40),
+    wcpm_goal: int(b.wcpm_goal, { max: 400, name: 'יעד קצב' }),
+    weekly_minutes_goal: int(b.weekly_minutes_goal, { max: 3000, name: 'יעד דקות שבועי' }) ?? 60,
+    notes: str(b.notes, 2000),
+  };
+}
+
+const READING_COLS = ['read_on', 'listener_type', 'listener_name', 'minutes', 'book_title', 'pages',
+  'timed_words', 'timed_seconds', 'errors', 'fluency', 'comprehension', 'enjoyment', 'notes'];
+const STUDENT_PUBLIC_COLS = 'id, first_name, last_name, grade, class_name, wcpm_goal, weekly_minutes_goal, active';
+
+// ---------- app ----------
+
+/**
+ * @param {Promise<object>|object} dbOrPromise  result of createDb()
+ * @param {object} opts
+ * @param {boolean} [opts.secureCookies]
+ * @param {string}  [opts.ownerEmail]     the owner account (cannot be removed)
+ * @param {{clientId: string, clientSecret: string}} [opts.google]  Google OAuth credentials
+ * @param {string}  [opts.publicUrl]      e.g. https://my-app.vercel.app (otherwise derived from the request)
+ * @param {boolean} [opts.devLogin]       LOCAL DEVELOPMENT ONLY: sign in by typing an email
+ * @param {Function} [opts.fetchImpl]     for tests
+ */
+export function createApp(dbOrPromise, {
+  secureCookies = false, ownerEmail = DEFAULT_OWNER_EMAIL, google, publicUrl, devLogin = false, fetchImpl,
+} = {}) {
+  ownerEmail = ownerEmail.trim().toLowerCase();
+  const googleEnabled = !!(google?.clientId && google?.clientSecret);
+  const cookieAttrs = `Path=/; HttpOnly; SameSite=Strict${secureCookies ? '; Secure' : ''}`;
+
+  let ready;
+  const init = () => (ready ??= (async () => {
+    const db = await dbOrPromise;
+    // Make sure the owner exists and is the only owner.
+    await db.query(`INSERT INTO users (email, role) VALUES ($1, 'owner')
+      ON CONFLICT ((lower(email))) DO UPDATE SET role = 'owner'`, [ownerEmail]);
+    await db.query(`UPDATE users SET role = 'admin' WHERE role = 'owner' AND lower(email) <> $1`, [ownerEmail]);
+    return db;
+  })().catch((e) => { ready = undefined; throw e; }));
+
+  // --- routes ---
+  const routes = [];
+  const route = (method, pattern, opts, handler) => {
+    if (typeof opts === 'function') { handler = opts; opts = {}; }
+    routes.push({ method, re: new RegExp(`^${pattern}$`), handler, ...opts });
+  };
+
+  const withWcpm = (r) => ({ ...r, wcpm: wcpmOf(r) });
+
+  async function loadStudent(db, id) {
+    const s = await db.one('SELECT * FROM students WHERE id = $1', [Number(id)]);
+    if (!s) throw new HttpError(404, 'התלמיד/ה לא נמצא/ה');
+    return s;
+  }
+
+  async function cardFor(db, student, { forParent }) {
+    const rows = await db.query(`
+      SELECT r.*, u.display_name AS created_by_name
+      FROM readings r LEFT JOIN users u ON u.id = r.created_by
+      WHERE r.student_id = $1 ORDER BY r.read_on DESC, r.id DESC`, [student.id]);
+    const readings = rows.map(withWcpm);
+    const s = { ...student };
+    delete s.access_token;
+    if (forParent) {
+      delete s.notes; // staff-only
+      for (const r of readings) { delete r.created_by_name; delete r.created_by; }
+    }
+    return { student: s, readings, stats: computeStats(readings, student) };
+  }
+
+  async function addReading(db, studentId, body, source, userId) {
+    const r = validateReading(body);
+    const row = await db.one(`
+      INSERT INTO readings (student_id, source, created_by, ${READING_COLS.join(', ')})
+      VALUES ($1, $2, $3, ${READING_COLS.map((_, i) => `$${i + 4}`).join(', ')}) RETURNING *`,
+    [studentId, source, userId, ...READING_COLS.map((c) => r[c])]);
+    return withWcpm(row);
+  }
+
+  // ----- staff sign-in (Google) -----
+  async function startSession(db, user, res, location, extraCookies = []) {
+    if (Math.random() < 0.05) await cleanup(db);
+    const { token, maxAge } = await createSession(db, user.id);
+    redirect(res, location, [`${COOKIE}=${token}; ${cookieAttrs}; Max-Age=${maxAge}`, ...extraCookies]);
+  }
+
+  const baseUrl = (req) => {
+    if (publicUrl) return publicUrl.replace(/\/$/, '');
+    const proto = String(req.headers['x-forwarded-proto'] || (secureCookies ? 'https' : 'http')).split(',')[0];
+    const host = String(req.headers['x-forwarded-host'] || req.headers.host).split(',')[0];
+    return `${proto}://${host}`;
+  };
+  const callbackUrl = (req) => `${baseUrl(req)}/api/auth/google/callback`;
+
+  route('GET', '/api/auth/config', { public: true }, () => ({ google: googleEnabled, devLogin }));
+
+  route('GET', '/api/auth/google', { public: true }, ({ req, res }) => {
+    if (!googleEnabled) throw new HttpError(503, 'הכניסה עם Google עדיין לא הוגדרה');
+    const { state, verifier, challenge } = newOAuthState();
+    // SameSite=Lax so the cookie comes back on Google's top-level redirect to the callback.
+    const cookie = `${OAUTH_COOKIE}=${state}.${verifier}; Path=/api/auth; HttpOnly; SameSite=Lax; Max-Age=600${secureCookies ? '; Secure' : ''}`;
+    redirect(res, authorizationUrl({ clientId: google.clientId, redirectUri: callbackUrl(req), state, challenge }), [cookie]);
+  });
+
+  route('GET', '/api/auth/google/callback', { public: true }, async ({ db, req, res, query }) => {
+    const clearOauth = `${OAUTH_COOKIE}=; Path=/api/auth; HttpOnly; SameSite=Lax; Max-Age=0${secureCookies ? '; Secure' : ''}`;
+    const fail = (code) => redirect(res, `/?login_error=${code}`, [clearOauth]);
+    if (!googleEnabled) return fail('not_configured');
+    if (query.get('error')) return fail('cancelled');
+
+    const [state, verifier] = String(parseCookies(req)[OAUTH_COOKIE] || '').split('.');
+    if (!state || !verifier || query.get('state') !== state || !query.get('code')) return fail('failed');
+
+    let identity;
+    try {
+      identity = await exchangeCode({ code: query.get('code'), verifier, clientId: google.clientId,
+        clientSecret: google.clientSecret, redirectUri: callbackUrl(req), fetchImpl });
+    } catch (e) {
+      console.error('Google sign-in failed:', e.message);
+      return fail('failed');
+    }
+    const user = await db.one('SELECT * FROM users WHERE lower(email) = $1', [identity.email]);
+    // Only emails that were granted access may enter. Once bound, the Google account id must match.
+    if (!user || (user.google_sub && user.google_sub !== identity.sub)) return fail('not_allowed');
+    await db.query(`UPDATE users SET google_sub = $1, last_login_at = now(),
+      display_name = COALESCE(display_name, $2) WHERE id = $3`, [identity.sub, identity.name, user.id]);
+    await startSession(db, user, res, '/', [clearOauth]);
+  });
+
+  // LOCAL DEVELOPMENT ONLY – never enabled on Vercel (see api/index.js).
+  route('POST', '/api/auth/dev', { public: true }, async ({ db, body, res }) => {
+    if (!devLogin) throw new HttpError(404, 'לא נמצא');
+    const user = await db.one('SELECT * FROM users WHERE lower(email) = lower($1)', [String(body.email || '').trim()]);
+    if (!user) throw new HttpError(403, 'לכתובת המייל הזו אין הרשאת גישה');
+    const { token, maxAge } = await createSession(db, user.id);
+    send(res, 200, { ok: true }, { 'Set-Cookie': `${COOKIE}=${token}; ${cookieAttrs}; Max-Age=${maxAge}` });
+  });
+
+  route('POST', '/api/logout', { public: true }, async ({ db, req, res }) => {
+    await destroySession(db, parseCookies(req)[COOKIE]);
+    send(res, 200, { ok: true }, { 'Set-Cookie': `${COOKIE}=; ${cookieAttrs}; Max-Age=0` });
+  });
+
+  route('GET', '/api/me', ({ user }) => ({ user }));
+
+  // ----- students (staff only) -----
+  route('GET', '/api/students', async ({ db }) => {
+    const students = await db.query(`SELECT ${STUDENT_PUBLIC_COLS} FROM students
+      ORDER BY active DESC, class_name NULLS LAST, last_name, first_name`);
+    const readingsBy = new Map();
+    for (const r of await db.query(`SELECT id, student_id, read_on, minutes, listener_type, timed_words, timed_seconds, errors
+                                    FROM readings`)) {
+      if (!readingsBy.has(r.student_id)) readingsBy.set(r.student_id, []);
+      readingsBy.get(r.student_id).push(withWcpm(r));
+    }
+    return { students: students.map((s) => ({ ...s, stats: computeStats(readingsBy.get(s.id) || [], s) })) };
+  });
+
+  route('POST', '/api/students', async ({ db, body }) => {
+    const s = validateStudent(body);
+    const row = await db.one(`
+      INSERT INTO students (first_name, last_name, grade, class_name, wcpm_goal, weekly_minutes_goal, notes, access_token)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
+    [s.first_name, s.last_name, s.grade, s.class_name, s.wcpm_goal, s.weekly_minutes_goal, s.notes, generateAccessToken()]);
+    return { id: row.id };
+  });
+
+  route('GET', '/api/students/(\\d+)', async ({ db, params }) =>
+    cardFor(db, await loadStudent(db, params[0]), { forParent: false }));
+
+  // The parent-link token is only returned when staff explicitly ask for it.
+  route('GET', '/api/students/(\\d+)/parent-link', async ({ db, params }) =>
+    ({ token: (await loadStudent(db, params[0])).access_token }));
+
+  // Regenerate: the old link stops working immediately.
+  route('POST', '/api/students/(\\d+)/parent-link', async ({ db, params }) => {
+    const s = await loadStudent(db, params[0]);
+    const token = generateAccessToken();
+    await db.query('UPDATE students SET access_token = $1 WHERE id = $2', [token, s.id]);
+    return { token };
+  });
+
+  route('PUT', '/api/students/(\\d+)', async ({ db, params, body }) => {
+    const cur = await loadStudent(db, params[0]);
+    const s = validateStudent(body);
+    const active = body.active === undefined ? cur.active : !!body.active;
+    await db.query(`UPDATE students SET first_name=$1, last_name=$2, grade=$3, class_name=$4, wcpm_goal=$5,
+      weekly_minutes_goal=$6, notes=$7, active=$8 WHERE id=$9`,
+    [s.first_name, s.last_name, s.grade, s.class_name, s.wcpm_goal, s.weekly_minutes_goal, s.notes, active, cur.id]);
+    return { ok: true };
+  });
+
+  route('DELETE', '/api/students/(\\d+)', { adminOnly: true }, async ({ db, params }) => {
+    await db.query('DELETE FROM students WHERE id = $1', [(await loadStudent(db, params[0])).id]);
+    return { ok: true };
+  });
+
+  route('POST', '/api/students/(\\d+)/readings', async ({ db, params, body, user }) =>
+    ({ reading: await addReading(db, (await loadStudent(db, params[0])).id, body, 'staff', user.id) }));
+
+  async function loadReading(db, id) {
+    const r = await db.one('SELECT * FROM readings WHERE id = $1', [Number(id)]);
+    if (!r) throw new HttpError(404, 'הרישום לא נמצא');
+    return r;
+  }
+
+  route('PUT', '/api/readings/(\\d+)', async ({ db, params, body }) => {
+    const cur = await loadReading(db, params[0]);
+    const r = validateReading(body);
+    const row = await db.one(
+      `UPDATE readings SET ${READING_COLS.map((c, i) => `${c} = $${i + 1}`).join(', ')}
+       WHERE id = $${READING_COLS.length + 1} RETURNING *`,
+      [...READING_COLS.map((c) => r[c]), cur.id]);
+    return { reading: withWcpm(row) };
+  });
+
+  route('DELETE', '/api/readings/(\\d+)', async ({ db, params }) => {
+    await db.query('DELETE FROM readings WHERE id = $1', [(await loadReading(db, params[0])).id]);
+    return { ok: true };
+  });
+
+  // ----- staff access by email (owner & admins) -----
+  // Owner: manages everyone. Admin: manages teachers only. Nobody can remove or change the owner.
+  const canManage = (actor, role) => actor.role === 'owner' || (actor.role === 'admin' && role === 'teacher');
+
+  route('GET', '/api/users', { adminOnly: true }, async ({ db }) => ({
+    users: await db.query(`SELECT id, email, display_name, role, last_login_at FROM users
+      ORDER BY CASE role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END, lower(email)`),
+  }));
+
+  route('POST', '/api/users', { adminOnly: true }, async ({ db, body, user }) => {
+    const email = str(body.email, 200)?.toLowerCase();
+    if (!email || !EMAIL_RE.test(email)) throw new HttpError(400, 'כתובת מייל לא תקינה');
+    const role = body.role === 'admin' ? 'admin' : 'teacher';
+    if (!canManage(user, role)) throw new HttpError(403, 'רק הבעלים יכול/ה להוסיף מנהלי מערכת');
+    if (await db.one('SELECT 1 FROM users WHERE lower(email) = $1', [email])) throw new HttpError(409, 'לכתובת הזו כבר יש הרשאה');
+    const row = await db.one('INSERT INTO users (email, display_name, role) VALUES ($1, $2, $3) RETURNING id',
+      [email, str(body.display_name, 80), role]);
+    return { id: row.id };
+  });
+
+  async function loadManagedUser(db, actor, id) {
+    const target = await db.one('SELECT id, role FROM users WHERE id = $1', [Number(id)]);
+    if (!target) throw new HttpError(404, 'המשתמש לא נמצא');
+    if (target.role === 'owner') throw new HttpError(403, 'לא ניתן לשנות את הבעלים');
+    if (target.id === actor.id) throw new HttpError(400, 'לא ניתן לשנות את ההרשאה של עצמך');
+    if (!canManage(actor, target.role)) throw new HttpError(403, 'אין הרשאה');
+    return target;
+  }
+
+  route('PUT', '/api/users/(\\d+)', { adminOnly: true }, async ({ db, params, body, user }) => {
+    const target = await loadManagedUser(db, user, params[0]);
+    const role = body.role === 'admin' ? 'admin' : 'teacher';
+    if (!canManage(user, role)) throw new HttpError(403, 'רק הבעלים יכול/ה למנות מנהלי מערכת');
+    await db.query('UPDATE users SET role = $1, display_name = COALESCE($2, display_name) WHERE id = $3',
+      [role, str(body.display_name, 80), target.id]);
+    return { ok: true };
+  });
+
+  route('DELETE', '/api/users/(\\d+)', { adminOnly: true }, async ({ db, params, user }) => {
+    const target = await loadManagedUser(db, user, params[0]);
+    await destroyUserSessions(db, target.id);
+    await db.query('DELETE FROM users WHERE id = $1', [target.id]);
+    return { ok: true };
+  });
+
+  // ----- parent link: no login; the secret token IS the credential, scoped to exactly one student -----
+  async function studentFromToken(db, req, token) {
+    const limiter = new RateLimiter(db, { prefix: 'link', maxAttempts: 30, windowSeconds: 900 });
+    const ip = clientIp(req);
+    if (await limiter.isBlocked(ip)) throw new HttpError(429, 'יותר מדי ניסיונות. נסו שוב מאוחר יותר');
+    const s = TOKEN_RE.test(token)
+      ? await db.one('SELECT * FROM students WHERE access_token = $1 AND active', [token]) : null;
+    if (!s) {
+      await limiter.fail(ip);
+      throw new HttpError(404, 'הקישור אינו תקף. פנו לצוות בית הספר לקבלת קישור חדש');
+    }
+    return s;
+  }
+
+  route('GET', '/api/family/([A-Za-z0-9_-]+)', { public: true }, async ({ db, req, params }) =>
+    cardFor(db, await studentFromToken(db, req, params[0]), { forParent: true }));
+
+  route('POST', '/api/family/([A-Za-z0-9_-]+)/readings', { public: true }, async ({ db, req, params, body }) => {
+    const s = await studentFromToken(db, req, params[0]);
+    const reading = await addReading(db, s.id, body, 'parent', null);
+    delete reading.created_by;
+    return { reading };
+  });
+
+  // Parents may remove only entries they added, and only on their own child's card.
+  route('DELETE', '/api/family/([A-Za-z0-9_-]+)/readings/(\\d+)', { public: true }, async ({ db, req, params }) => {
+    const s = await studentFromToken(db, req, params[0]);
+    const r = await db.one('SELECT id, student_id, source FROM readings WHERE id = $1', [Number(params[1])]);
+    if (!r || r.student_id !== s.id || r.source !== 'parent') throw new HttpError(404, 'הרישום לא נמצא');
+    await db.query('DELETE FROM readings WHERE id = $1', [r.id]);
+    return { ok: true };
+  });
+
+  // ---------- dispatcher ----------
+  return async function handler(req, res) {
+    const url = new URL(req.url, 'http://localhost');
+    try {
+      let matched = null, params = null, methodMismatch = false;
+      for (const r of routes) {
+        const m = r.re.exec(url.pathname);
+        if (!m) continue;
+        if (r.method !== req.method) { methodMismatch = true; continue; }
+        matched = r; params = m.slice(1); break;
+      }
+      if (!matched) throw new HttpError(methodMismatch ? 405 : 404, 'לא נמצא');
+
+      const db = await init();
+      const user = await getSessionUser(db, parseCookies(req)[COOKIE]);
+      if (!matched.public) {
+        if (!user || !isStaff(user)) throw new HttpError(401, 'יש להתחבר');
+        if (matched.adminOnly && !isAdmin(user)) throw new HttpError(403, 'אין הרשאה');
+      }
+      const body = await readJson(req);
+      const result = await matched.handler({ db, req, res, user, params, body, query: url.searchParams });
+      if (!res.headersSent) send(res, 200, result);
+    } catch (err) {
+      if (err instanceof HttpError) return send(res, err.status, { error: err.message });
+      console.error(err);
+      send(res, 500, { error: 'שגיאת שרת' });
+    }
+  };
+}

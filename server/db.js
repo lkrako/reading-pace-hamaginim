@@ -1,0 +1,87 @@
+// Database access. Production (Vercel): Neon Postgres via DATABASE_URL.
+// Local development & tests: PGlite (Postgres compiled to WASM, runs in-process, no install).
+
+const SCHEMA = [
+  // Staff sign in with Google; access is granted by email address.
+  `CREATE TABLE IF NOT EXISTS users (
+    id            INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    email         TEXT NOT NULL,
+    display_name  TEXT,
+    role          TEXT NOT NULL CHECK (role IN ('owner','admin','teacher')),
+    google_sub    TEXT,              -- Google account id, bound on first sign-in
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_login_at TIMESTAMPTZ
+  )`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS users_email_lower ON users (lower(email))`,
+
+  `CREATE TABLE IF NOT EXISTS students (
+    id                   INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    first_name           TEXT NOT NULL,
+    last_name            TEXT NOT NULL,
+    grade                TEXT,
+    class_name           TEXT,
+    wcpm_goal            INTEGER,
+    weekly_minutes_goal  INTEGER DEFAULT 60,
+    notes                TEXT,                  -- staff-only, never shown on the parent link
+    access_token         TEXT NOT NULL UNIQUE,  -- random secret used in the parent link
+    active               BOOLEAN NOT NULL DEFAULT true,
+    created_at           TIMESTAMPTZ NOT NULL DEFAULT now()
+  )`,
+
+  `CREATE TABLE IF NOT EXISTS auth_sessions (
+    token_hash TEXT PRIMARY KEY,
+    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    expires_at TIMESTAMPTZ NOT NULL
+  )`,
+
+  // Persistent rate limiting (serverless instances don't share memory).
+  `CREATE TABLE IF NOT EXISTS rate_limits (
+    key      TEXT PRIMARY KEY,
+    count    INTEGER NOT NULL,
+    first_at TIMESTAMPTZ NOT NULL
+  )`,
+
+  `CREATE TABLE IF NOT EXISTS readings (
+    id             INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    student_id     INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+    read_on        TEXT NOT NULL CHECK (read_on ~ '^\\d{4}-\\d{2}-\\d{2}$'),
+    listener_type  TEXT NOT NULL,   -- parent / teacher / sibling / grandparent / friend / self / other
+    listener_name  TEXT,
+    minutes        INTEGER NOT NULL,
+    book_title     TEXT,
+    pages          INTEGER,
+    timed_words    INTEGER,         -- words read in a timed check
+    timed_seconds  INTEGER,         -- duration of the timed check
+    errors         INTEGER,         -- errors during the timed check
+    fluency        INTEGER,         -- 1-4 expression / fluency rubric
+    comprehension  INTEGER,         -- 1-4
+    enjoyment      INTEGER,         -- 1-3
+    notes          TEXT,
+    source         TEXT NOT NULL DEFAULT 'staff' CHECK (source IN ('staff','parent')),
+    created_by     INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at     TIMESTAMPTZ NOT NULL DEFAULT now()
+  )`,
+  `CREATE INDEX IF NOT EXISTS readings_student_idx ON readings (student_id, read_on)`,
+];
+
+/**
+ * Returns { query(text, params) => rows[], one(text, params) => row|null, close() }.
+ * @param {string|undefined} url  Postgres connection string; when empty, PGlite is used.
+ * @param {{ dataDir?: string }} opts  PGlite directory (omit for in-memory).
+ */
+export async function createDb(url, { dataDir } = {}) {
+  let query, close;
+  if (url) {
+    const { neon } = await import('@neondatabase/serverless');
+    const sql = neon(url);
+    query = (text, params = []) => sql.query(text, params);
+    close = async () => {};
+  } else {
+    const { PGlite } = await import('@electric-sql/pglite');
+    const pg = new PGlite(dataDir);
+    query = async (text, params = []) => (await pg.query(text, params)).rows;
+    close = () => pg.close();
+  }
+  for (const stmt of SCHEMA) await query(stmt);
+  return { query, one: async (t, p) => (await query(t, p))[0] ?? null, close };
+}
