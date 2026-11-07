@@ -6,7 +6,7 @@ import {
 } from './auth.js';
 import { newOAuthState, authorizationUrl, exchangeCode } from './google.js';
 import { computeStats, wcpmOf } from './stats.js';
-import { REMINDER_HOUR, parseSubscription, reminderPayload, sendDailyReminders, webPushSender } from './reminders.js';
+import { REMINDER_SCHEDULE, parseSubscription, reminderPayload, sendDailyReminders, webPushSender } from './reminders.js';
 
 const COOKIE = 'rc_session';
 const OAUTH_COOKIE = 'rc_oauth';
@@ -535,7 +535,7 @@ export function createApp(dbOrPromise, {
     const endpoint = endpointOf(body);
     const subscribed = !!endpoint && !!(await db.one(
       'SELECT 1 FROM push_subscriptions WHERE student_id = $1 AND endpoint = $2', [s.id, endpoint]));
-    return { enabled: pushEnabled, publicKey: pushEnabled ? push?.publicKey || null : null, hour: REMINDER_HOUR, subscribed };
+    return { enabled: pushEnabled, publicKey: pushEnabled ? push?.publicKey || null : null, schedule: REMINDER_SCHEDULE, subscribed };
   });
 
   route('POST', '/api/family/([A-Za-z0-9_-]+)/push/subscribe', { public: true }, async ({ db, req, params, body }) => {
@@ -567,7 +567,7 @@ export function createApp(dbOrPromise, {
     if (await limiter.isBlocked(String(s.id))) throw new HttpError(429, 'נשלחו מספיק התראות ניסיון להיום');
     await limiter.fail(String(s.id));
     const payload = { ...reminderPayload(s, s.access_token), title: '🔔 התראת ניסיון – בקצב הקריאה',
-      body: `ככה תיראה התזכורת בערב, אם עד ${REMINDER_HOUR}:00 עוד לא נרשמה קריאה בבית.`, tag: 'reading-test' };
+      body: `ככה תיראה התזכורת בערב, אם עוד לא נרשמה קריאה בבית (${REMINDER_SCHEDULE}).`, tag: 'reading-test' };
     try { await (await getSender())(row, payload); }
     catch (e) {
       if (e?.statusCode === 404 || e?.statusCode === 410) {

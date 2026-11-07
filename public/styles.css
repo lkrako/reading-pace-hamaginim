@@ -492,3 +492,4 @@ body.family .topbar { position: static; }
 .ios-steps ol { margin: .4rem 0; padding-inline-start: 1.2rem; display: grid; gap: .25rem; }
 .kbd { display: inline-block; border: 1px solid #e5d5c0; border-radius: 6px; padding: 0 .3rem; background: #fff; }
 .warn-text { color: #b45309; }
+.reminder-when { font-weight: 600; color: var(--brand-dark); margin-top: .3rem; }

@@ -1041,7 +1041,7 @@ async function currentPushSubscription() {
 /** Card that lets a family device sign up for the 19:00 "nobody heard them read yet" reminder. */
 function reminderCard(st, apiBase) {
   const card = h('section', { class: 'fam-card reminder-card', hidden: true });
-  const heading = (hour) => h('h2', {}, `🔔 תזכורת ערב ב-${hour}:00`);
+  const heading = () => h('h2', {}, '🔔 תזכורת ערב');
   const busy = (btn, on) => { btn.disabled = on; };
 
   async function render() {
@@ -1052,11 +1052,12 @@ function reminderCard(st, apiBase) {
     } catch { return; }
     if (!status.enabled) { card.hidden = true; return; }
     card.hidden = false;
-    const explain = h('p', { class: 'muted small' },
-      `אם עד ${status.hour}:00 עוד לא נרשמה היום קריאה בבית, תגיע התראה למכשיר הזה: "עוד לא שמעתם את ${st.first_name} ${g(st, 'קורא', 'קוראת', 'קורא/ת')}". כל בן משפחה יכול להפעיל בטלפון שלו.`);
+    const explain = h('div', { class: 'muted small' },
+      h('p', {}, `אם עוד לא נרשמה היום קריאה בבית, תגיע התראה למכשיר הזה: "עוד לא שמעתם את ${st.first_name} ${g(st, 'קורא', 'קוראת', 'קורא/ת')}". כל בן משפחה יכול להפעיל בטלפון שלו.`),
+      h('p', { class: 'reminder-when' }, `⏰ ${status.schedule}.`));
 
     if (!pushSupported()) {
-      card.replaceChildren(heading(status.hour), explain, isIOS() && !isStandalone()
+      card.replaceChildren(heading(), explain, isIOS() && !isStandalone()
         ? h('div', { class: 'ios-steps' },
           h('strong', {}, 'באייפון מפעילים כך:'),
           h('ol', {},
@@ -1068,7 +1069,7 @@ function reminderCard(st, apiBase) {
       return;
     }
     if (Notification.permission === 'denied') {
-      card.replaceChildren(heading(status.hour), explain,
+      card.replaceChildren(heading(), explain,
         h('p', { class: 'small warn-text' }, 'ההתראות חסומות במכשיר הזה. כדי להפעיל, מאשרים התראות לאתר בהגדרות הדפדפן ומרעננים את העמוד.'));
       return;
     }
@@ -1091,7 +1092,7 @@ function reminderCard(st, apiBase) {
         } catch (e) { toast(e.message); }
         render();
       });
-      card.replaceChildren(heading(status.hour),
+      card.replaceChildren(heading(),
         h('p', { class: 'reminder-on' }, '✅ התזכורת פעילה במכשיר הזה'),
         h('div', { class: 'row' }, testBtn, offBtn));
       return;
@@ -1119,7 +1120,7 @@ function reminderCard(st, apiBase) {
       finally { busy(onBtn, false); }
       render();
     });
-    card.replaceChildren(heading(status.hour), explain, onBtn);
+    card.replaceChildren(heading(), explain, onBtn);
   }
   render();
   return card;

@@ -58,7 +58,8 @@ test('a family device subscribes through its own link only', async () => {
   assert.equal((await call('POST', `/api/family/${tokenA}/push/subscribe`, { body: { subscription: sub('a2') } })).status, 200);
   assert.equal((await call('POST', `/api/family/${tokenB}/push/subscribe`, { body: { subscription: sub('b') } })).status, 200);
   const st = await call('POST', `/api/family/${tokenA}/push/status`, { body: { endpoint: sub('a').endpoint } });
-  assert.deepEqual([st.data.enabled, st.data.subscribed, st.data.hour], [true, true, 19]);
+  assert.deepEqual([st.data.enabled, st.data.subscribed], [true, true]);
+  assert.match(st.data.schedule, /שבת ב-20:00/);
   // Another child's device isn't reported as subscribed on this link.
   assert.equal((await call('POST', `/api/family/${tokenA}/push/status`, { body: { endpoint: sub('b').endpoint } })).data.subscribed, false);
 });
@@ -71,7 +72,7 @@ test('the cron endpoint requires the secret', async () => {
 
 test('nothing is sent before 19:00 Israel time', async () => {
   sent = [];
-  assert.deepEqual(israelClock(AFTERNOON), { date: TODAY, hour: 17 });
+  assert.deepEqual(israelClock(AFTERNOON), { date: TODAY, hour: 17, weekday: 2 }); // Tuesday
   const r = await sendDailyReminders(db, sender, { now: AFTERNOON });
   assert.equal(r.sent, 0);
   assert.equal(sent.length, 0);
@@ -93,6 +94,20 @@ test('at 19:00: reminds only families with no home reading today, once per devic
   // Next evening, both families (no readings yet) get it, on every registered device.
   const r2 = await sendDailyReminders(db, sender, { now: new Date('2026-11-11T17:05:00Z') });
   assert.equal(r2.sent, 3);
+});
+
+test('no reminder on Friday; on Saturday only from 20:00', async () => {
+  sent = [];
+  // Friday 2026-11-13, 19:30 and 21:30 Israel time.
+  assert.equal(israelClock(new Date('2026-11-13T17:30:00Z')).weekday, 5);
+  assert.equal((await sendDailyReminders(db, sender, { now: new Date('2026-11-13T17:30:00Z') })).sent, 0);
+  assert.equal((await sendDailyReminders(db, sender, { now: new Date('2026-11-13T19:30:00Z') })).sent, 0);
+  // Saturday 2026-11-14: 19:30 is too early, 20:10 sends.
+  assert.equal((await sendDailyReminders(db, sender, { now: new Date('2026-11-14T17:30:00Z') })).sent, 0);
+  assert.equal((await sendDailyReminders(db, sender, { now: new Date('2026-11-14T18:10:00Z') })).sent, 3);
+  // Summer Saturday (UTC+3): the 17:00 UTC cron run is 20:00 in Israel.
+  assert.deepEqual(israelClock(new Date('2027-06-05T17:05:00Z')), { date: '2027-06-05', hour: 20, weekday: 6 });
+  assert.equal(sent.length, 3);
 });
 
 test('expired devices are removed; regenerating the link drops its devices', async () => {

@@ -2,7 +2,10 @@
 // every device the family registered on the parent link gets a notification.
 import { STAFF_LISTENERS } from '../public/scales.js';
 
-export const REMINDER_HOUR = 19;
+// Israel weekday (0 = Sunday) -> reminder hour. No reminder on Friday; Saturday later, after Shabbat dinner.
+const HOUR_BY_WEEKDAY = { 0: 19, 1: 19, 2: 19, 3: 19, 4: 19, 5: null, 6: 20 };
+export const reminderHour = (weekday) => HOUR_BY_WEEKDAY[weekday];
+export const REMINDER_SCHEDULE = 'בימים א׳–ה׳ ב-19:00 ובשבת ב-20:00. בשישי אין תזכורת';
 const LAST_HOUR = 22; // a late cron run after this hour sends nothing (too late in the evening)
 
 // Push services we deliver to. Anything else is refused, so the server never POSTs to arbitrary URLs.
@@ -21,12 +24,13 @@ export function parseSubscription(sub) {
   return { endpoint, p256dh, auth };
 }
 
-/** Current date (YYYY-MM-DD) and hour in Israel. */
+/** Current date (YYYY-MM-DD), hour and weekday (0 = Sunday) in Israel. */
 export function israelClock(now = new Date()) {
   const parts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Asia/Jerusalem', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hourCycle: 'h23',
   }).formatToParts(now).map((p) => [p.type, p.value]));
-  return { date: `${parts.year}-${parts.month}-${parts.day}`, hour: Number(parts.hour) };
+  const weekday = new Date(Date.UTC(+parts.year, +parts.month - 1, +parts.day)).getUTCDay();
+  return { date: `${parts.year}-${parts.month}-${parts.day}`, hour: Number(parts.hour), weekday };
 }
 
 const g = (gender, m, f, both) => (gender === 'f' ? f : gender === 'm' ? m : both);
@@ -49,8 +53,10 @@ const STAFF_SQL = Object.keys(STAFF_LISTENERS).map((k) => `'${k}'`).join(', ');
  * @param send async (subscriptionRow, payload) => void; throws an error with statusCode 404/410 for dead subscriptions.
  */
 export async function sendDailyReminders(db, send, { now = new Date() } = {}) {
-  const { date, hour } = israelClock(now);
-  if (hour < REMINDER_HOUR || hour > LAST_HOUR) return { date, hour, sent: 0, skipped: 'outside reminder hours' };
+  const { date, hour, weekday } = israelClock(now);
+  const start = reminderHour(weekday);
+  if (start == null) return { date, hour, sent: 0, skipped: 'no reminders today' };
+  if (hour < start || hour > LAST_HOUR) return { date, hour, sent: 0, skipped: 'outside reminder hours' };
   const due = await db.query(`
     SELECT p.id, p.endpoint, p.p256dh, p.auth, s.first_name, s.gender, s.access_token
     FROM push_subscriptions p JOIN students s ON s.id = p.student_id

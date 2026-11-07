@@ -13,6 +13,10 @@
     {
       "path": "/api/index?path=cron/reminders&slot=winter",
       "schedule": "0 17 * * *"
+    },
+    {
+      "path": "/api/index?path=cron/reminders&slot=saturday-winter",
+      "schedule": "0 18 * * 6"
     }
   ],
   "rewrites": [
