@@ -1309,7 +1309,11 @@ function studentForm(initial, onSaved) {
 
 async function dashboard() {
   const { students } = await api('GET', '/api/students');
-  const classes = [...new Set(students.map((s) => s.class_name).filter(Boolean))].sort();
+  // By class, then alphabetically by first name (Hebrew order; ג2 before ג10). Students without a class last.
+  const he = (x, y) => (x || '').localeCompare(y || '', 'he', { numeric: true });
+  students.sort((x, y) => (y.active - x.active) || (!x.class_name - !y.class_name) || he(x.class_name, y.class_name)
+    || he(x.first_name, y.first_name) || he(x.last_name, y.last_name));
+  const classes = [...new Set(students.map((s) => s.class_name).filter(Boolean))].sort(he);
   const search = h('input', { type: 'search', placeholder: 'חיפוש לפי שם…', 'aria-label': 'חיפוש' });
   const classSel = h('select', { 'aria-label': 'סינון לפי כיתה' }, h('option', { value: '' }, 'כל הכיתות'),
     classes.map((c) => h('option', { value: c }, c)));

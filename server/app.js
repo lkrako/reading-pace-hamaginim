@@ -316,7 +316,7 @@ export function createApp(dbOrPromise, {
   // ----- students (staff only) -----
   route('GET', '/api/students', async ({ db }) => {
     const students = await db.query(`SELECT ${STUDENT_PUBLIC_COLS} FROM students
-      ORDER BY active DESC, class_name NULLS LAST, last_name, first_name`);
+      ORDER BY active DESC, class_name NULLS LAST, first_name, last_name`);
     const readingsBy = new Map();
     for (const r of await db.query(`SELECT id, student_id, read_on, minutes, listener_type, timed_words, timed_seconds, errors
                                     FROM readings`)) {
