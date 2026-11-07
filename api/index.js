@@ -19,6 +19,8 @@ const app = !process.env.DATABASE_URL
   google: { clientId: process.env.GOOGLE_CLIENT_ID, clientSecret: process.env.GOOGLE_CLIENT_SECRET },
   publicUrl: process.env.PUBLIC_URL || undefined,
   devLogin: false, // never in production
+  push: { publicKey: process.env.VAPID_PUBLIC_KEY, privateKey: process.env.VAPID_PRIVATE_KEY },
+  cronSecret: process.env.CRON_SECRET,
 });
 
 export default function handler(req, res) {

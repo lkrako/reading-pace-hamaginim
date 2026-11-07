@@ -1023,6 +1023,108 @@ function newStickersModal(st, unlocked, { canShare = false } = {}) {
       h('button', { class: 'primary big', onclick: closeModal }, 'יופי! 😊'))));
 }
 
+// ----- evening reminder (Web Push) on the parent link -----
+
+const b64urlToBytes = (s) => {
+  const bin = atob(s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4));
+  return Uint8Array.from(bin, (c) => c.charCodeAt(0));
+};
+const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const isIOS = () => /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const isStandalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+
+async function currentPushSubscription() {
+  const reg = await navigator.serviceWorker.getRegistration('/');
+  return reg ? reg.pushManager.getSubscription() : null;
+}
+
+/** Card that lets a family device sign up for the 19:00 "nobody heard them read yet" reminder. */
+function reminderCard(st, apiBase) {
+  const card = h('section', { class: 'fam-card reminder-card', hidden: true });
+  const heading = (hour) => h('h2', {}, `🔔 תזכורת ערב ב-${hour}:00`);
+  const busy = (btn, on) => { btn.disabled = on; };
+
+  async function render() {
+    let status;
+    try {
+      const sub = pushSupported() ? await currentPushSubscription() : null;
+      status = await api('POST', `${apiBase}/push/status`, { endpoint: sub?.endpoint || '' });
+    } catch { return; }
+    if (!status.enabled) { card.hidden = true; return; }
+    card.hidden = false;
+    const explain = h('p', { class: 'muted small' },
+      `אם עד ${status.hour}:00 עוד לא נרשמה היום קריאה בבית, תגיע התראה למכשיר הזה: "עוד לא שמעתם את ${st.first_name} ${g(st, 'קורא', 'קוראת', 'קורא/ת')}". כל בן משפחה יכול להפעיל בטלפון שלו.`);
+
+    if (!pushSupported()) {
+      card.replaceChildren(heading(status.hour), explain, isIOS() && !isStandalone()
+        ? h('div', { class: 'ios-steps' },
+          h('strong', {}, 'באייפון מפעילים כך:'),
+          h('ol', {},
+            h('li', {}, 'פותחים את הקישור הזה בספארי.'),
+            h('li', {}, 'לוחצים על כפתור השיתוף ', h('span', { class: 'kbd' }, '⬆️'), ' ובוחרים "הוספה למסך הבית".'),
+            h('li', {}, 'פותחים את "בקצב הקריאה" מהמסך הבית ולוחצים כאן על "הפעלת תזכורת".')),
+          h('p', { class: 'muted small' }, 'נדרש iOS 16.4 ומעלה.'))
+        : h('p', { class: 'small' }, 'הדפדפן הזה לא תומך בהתראות. נסו לפתוח את הקישור בכרום או בספארי מעודכן.'));
+      return;
+    }
+    if (Notification.permission === 'denied') {
+      card.replaceChildren(heading(status.hour), explain,
+        h('p', { class: 'small warn-text' }, 'ההתראות חסומות במכשיר הזה. כדי להפעיל, מאשרים התראות לאתר בהגדרות הדפדפן ומרעננים את העמוד.'));
+      return;
+    }
+    if (status.subscribed) {
+      const testBtn = h('button', {}, '🔔 שליחת התראת ניסיון');
+      const offBtn = h('button', { class: 'link danger' }, 'ביטול התזכורת');
+      testBtn.addEventListener('click', async () => {
+        busy(testBtn, true);
+        try { const sub = await currentPushSubscription(); await api('POST', `${apiBase}/push/test`, { endpoint: sub?.endpoint || '' }); toast('נשלחה התראת ניסיון 📬'); }
+        catch (e) { toast(e.message); if (e.status === 410 || e.status === 404) render(); }
+        finally { busy(testBtn, false); }
+      });
+      offBtn.addEventListener('click', async () => {
+        busy(offBtn, true);
+        try {
+          const sub = await currentPushSubscription();
+          // The browser subscription is kept: the same phone may get reminders for a sibling's link too.
+          await api('POST', `${apiBase}/push/unsubscribe`, { endpoint: sub?.endpoint || '' });
+          toast('התזכורת בוטלה במכשיר הזה');
+        } catch (e) { toast(e.message); }
+        render();
+      });
+      card.replaceChildren(heading(status.hour),
+        h('p', { class: 'reminder-on' }, '✅ התזכורת פעילה במכשיר הזה'),
+        h('div', { class: 'row' }, testBtn, offBtn));
+      return;
+    }
+    const onBtn = h('button', { class: 'primary' }, '🔔 הפעלת תזכורת');
+    onBtn.addEventListener('click', async () => {
+      busy(onBtn, true);
+      try {
+        const reg = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+        await navigator.serviceWorker.ready;
+        if (await Notification.requestPermission() !== 'granted') { toast('לא אושרו התראות'); return render(); }
+        const key = b64urlToBytes(status.publicKey);
+        let sub;
+        try { sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key }); }
+        catch (e) {
+          // An old subscription made with a different key: replace it.
+          const old = await reg.pushManager.getSubscription();
+          if (!old) throw e;
+          await old.unsubscribe();
+          sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+        }
+        await api('POST', `${apiBase}/push/subscribe`, { subscription: sub.toJSON() });
+        toast('מעולה! התזכורת הופעלה 🔔');
+      } catch (e) { toast(e.message || 'ההפעלה נכשלה'); }
+      finally { busy(onBtn, false); }
+      render();
+    });
+    card.replaceChildren(heading(status.hour), explain, onBtn);
+  }
+  render();
+  return card;
+}
+
 async function familyView(token, { celebrateAfter = false } = {}) {
   $nav.replaceChildren();
   document.body.classList.add('family');
@@ -1066,6 +1168,7 @@ async function familyView(token, { celebrateAfter = false } = {}) {
       h('h1', {}, `כרטיס הקריאה של ${st.first_name}`),
       h('p', { class: 'encourage' }, encouragement(st, stats))),
     weekCard(st, stats, readings),
+    reminderCard(st, api$),
     funFacts(st, stats, readings),
     paceJourney(st, stats),
     stickersSection(st, achievements, { newIds, canShare: true, stats, readings }),
@@ -1076,6 +1179,8 @@ async function familyView(token, { celebrateAfter = false } = {}) {
     h('p', { class: 'muted small center' }, '🔒 הקישור הזה אישי ומיועד למשפחה בלבד. אין להעביר אותו לאחרים.'),
   );
   const unlocked = newlyUnlocked(achievements, newIds);
+  // Tapping the evening reminder opens /p/<token>#add: go straight to the add-reading form.
+  if (location.hash === '#add') { history.replaceState(null, '', location.pathname); add(); return; }
   if (celebrateAfter) celebrate(st, stats, unlocked);
   // Stickers earned since this device last opened the link (e.g. from a reading logged at school).
   else newStickersModal(st, unlocked, { canShare: true });

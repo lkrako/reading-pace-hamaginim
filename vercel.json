@@ -5,6 +5,16 @@
   "regions": [
     "fra1"
   ],
+  "crons": [
+    {
+      "path": "/api/index?path=cron/reminders&slot=summer",
+      "schedule": "0 16 * * *"
+    },
+    {
+      "path": "/api/index?path=cron/reminders&slot=winter",
+      "schedule": "0 17 * * *"
+    }
+  ],
   "rewrites": [
     {
       "source": "/api/:path*",

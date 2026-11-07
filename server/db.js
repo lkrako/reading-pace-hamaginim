@@ -92,6 +92,19 @@ export const SCHEMA_FOR_TESTS = [
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
   )`,
 
+  // Devices that asked for the evening reading reminder on a parent link (Web Push). Removed with the student
+  // or when the parent link is regenerated. last_sent_on: Israel date of the last reminder (one per day).
+  `CREATE TABLE IF NOT EXISTS push_subscriptions (
+    id           INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    student_id   INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+    endpoint     TEXT NOT NULL,
+    p256dh       TEXT NOT NULL,
+    auth         TEXT NOT NULL,
+    last_sent_on TEXT,
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (student_id, endpoint)
+  )`,
+
   `CREATE TABLE IF NOT EXISTS migrations (name TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())`,
 
   // v2: finer rating scales (fluency/comprehension 1-4 → 1-6, "how was it" 1-3 → 1-5) and split listener types.

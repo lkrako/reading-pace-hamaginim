@@ -1,10 +1,12 @@
 // API request handler. Used by the Vercel function (api/index.js) and by the local dev server.
+import crypto from 'node:crypto';
 import {
   generateAccessToken, generateShareId, createSession, getSessionUser, destroySession, destroyUserSessions,
   isStaff, isAdmin, RateLimiter, cleanup,
 } from './auth.js';
 import { newOAuthState, authorizationUrl, exchangeCode } from './google.js';
 import { computeStats, wcpmOf } from './stats.js';
+import { REMINDER_HOUR, parseSubscription, reminderPayload, sendDailyReminders, webPushSender } from './reminders.js';
 
 const COOKIE = 'rc_session';
 const OAUTH_COOKIE = 'rc_oauth';
@@ -170,11 +172,19 @@ const STUDENT_PUBLIC_COLS = 'id, first_name, last_name, gender, grade, class_nam
  * @param {string}  [opts.publicUrl]      e.g. https://my-app.vercel.app (otherwise derived from the request)
  * @param {boolean} [opts.devLogin]       LOCAL DEVELOPMENT ONLY: sign in by typing an email
  * @param {Function} [opts.fetchImpl]     for tests
+ * @param {{publicKey:string, privateKey:string, subject?:string}} [opts.push]  VAPID keys for the evening reminder
+ * @param {string}  [opts.cronSecret]     Vercel Cron sends "Authorization: Bearer <CRON_SECRET>"
+ * @param {Function} [opts.pushSender]    for tests: async (subscriptionRow, payload) => void
  */
 export function createApp(dbOrPromise, {
   secureCookies = false, ownerEmail = DEFAULT_OWNER_EMAIL, google, publicUrl, devLogin = false, fetchImpl,
+  push, cronSecret, pushSender,
 } = {}) {
   ownerEmail = ownerEmail.trim().toLowerCase();
+  const pushEnabled = !!(pushSender || (push?.publicKey && push?.privateKey));
+  let senderPromise;
+  const getSender = () => (senderPromise ??= pushSender ? Promise.resolve(pushSender)
+    : webPushSender({ ...push, subject: push.subject || `mailto:${ownerEmail}` }));
   const googleEnabled = !!(google?.clientId && google?.clientSecret);
   const cookieAttrs = `Path=/; HttpOnly; SameSite=Strict${secureCookies ? '; Secure' : ''}`;
 
@@ -337,6 +347,8 @@ export function createApp(dbOrPromise, {
     const s = await loadStudent(db, params[0]);
     const token = generateAccessToken();
     await db.query('UPDATE students SET access_token = $1 WHERE id = $2', [token, s.id]);
+    // Devices registered through the old link stop getting reminders too.
+    await db.query('DELETE FROM push_subscriptions WHERE student_id = $1', [s.id]);
     return { token };
   });
 
@@ -515,6 +527,68 @@ export function createApp(dbOrPromise, {
     return { ok: true };
   });
 
+  // ----- evening reading reminder (Web Push) -----
+  const endpointOf = (body) => (typeof body.endpoint === 'string' && body.endpoint.length <= 1000 ? body.endpoint : '');
+
+  route('POST', '/api/family/([A-Za-z0-9_-]+)/push/status', { public: true }, async ({ db, req, params, body }) => {
+    const s = await studentFromToken(db, req, params[0]);
+    const endpoint = endpointOf(body);
+    const subscribed = !!endpoint && !!(await db.one(
+      'SELECT 1 FROM push_subscriptions WHERE student_id = $1 AND endpoint = $2', [s.id, endpoint]));
+    return { enabled: pushEnabled, publicKey: pushEnabled ? push?.publicKey || null : null, hour: REMINDER_HOUR, subscribed };
+  });
+
+  route('POST', '/api/family/([A-Za-z0-9_-]+)/push/subscribe', { public: true }, async ({ db, req, params, body }) => {
+    if (!pushEnabled) throw new HttpError(503, 'התזכורות אינן זמינות כרגע');
+    const s = await studentFromToken(db, req, params[0]);
+    const sub = parseSubscription(body.subscription);
+    if (!sub) throw new HttpError(400, 'המכשיר לא נרשם. נסו שוב');
+    const { n } = await db.one('SELECT count(*)::int AS n FROM push_subscriptions WHERE student_id = $1', [s.id]);
+    if (n >= 20) throw new HttpError(429, 'יותר מדי מכשירים רשומים לתזכורת');
+    await db.query(`INSERT INTO push_subscriptions (student_id, endpoint, p256dh, auth) VALUES ($1, $2, $3, $4)
+      ON CONFLICT (student_id, endpoint) DO UPDATE SET p256dh = EXCLUDED.p256dh, auth = EXCLUDED.auth`,
+    [s.id, sub.endpoint, sub.p256dh, sub.auth]);
+    return { ok: true };
+  });
+
+  route('POST', '/api/family/([A-Za-z0-9_-]+)/push/unsubscribe', { public: true }, async ({ db, req, params, body }) => {
+    const s = await studentFromToken(db, req, params[0]);
+    await db.query('DELETE FROM push_subscriptions WHERE student_id = $1 AND endpoint = $2', [s.id, endpointOf(body)]);
+    return { ok: true };
+  });
+
+  // "Send me a test" so the family can check that notifications arrive on this device.
+  route('POST', '/api/family/([A-Za-z0-9_-]+)/push/test', { public: true }, async ({ db, req, params, body }) => {
+    if (!pushEnabled) throw new HttpError(503, 'התזכורות אינן זמינות כרגע');
+    const s = await studentFromToken(db, req, params[0]);
+    const row = await db.one('SELECT * FROM push_subscriptions WHERE student_id = $1 AND endpoint = $2', [s.id, endpointOf(body)]);
+    if (!row) throw new HttpError(404, 'המכשיר הזה לא רשום לתזכורת');
+    const limiter = new RateLimiter(db, { prefix: 'pushtest', maxAttempts: 10, windowSeconds: 86400 });
+    if (await limiter.isBlocked(String(s.id))) throw new HttpError(429, 'נשלחו מספיק התראות ניסיון להיום');
+    await limiter.fail(String(s.id));
+    const payload = { ...reminderPayload(s, s.access_token), title: '🔔 התראת ניסיון – בקצב הקריאה',
+      body: `ככה תיראה התזכורת בערב, אם עד ${REMINDER_HOUR}:00 עוד לא נרשמה קריאה בבית.`, tag: 'reading-test' };
+    try { await (await getSender())(row, payload); }
+    catch (e) {
+      if (e?.statusCode === 404 || e?.statusCode === 410) {
+        await db.query('DELETE FROM push_subscriptions WHERE id = $1', [row.id]);
+        throw new HttpError(410, 'הרישום של המכשיר פג. הפעילו את התזכורת מחדש');
+      }
+      throw e;
+    }
+    return { ok: true };
+  });
+
+  // Called by Vercel Cron (see vercel.json); the Israel-time hour check lives in sendDailyReminders.
+  route('GET', '/api/cron/reminders', { public: true }, async ({ db, req }) => {
+    const given = String(req.headers.authorization || '');
+    const expected = `Bearer ${cronSecret}`;
+    if (!cronSecret || given.length !== expected.length
+      || !crypto.timingSafeEqual(Buffer.from(given), Buffer.from(expected))) throw new HttpError(401, 'אין הרשאה');
+    if (!pushEnabled) return { sent: 0, skipped: 'push not configured' };
+    return sendDailyReminders(db, await getSender());
+  });
+
   // ----- shared progress images -----
   // A parent uploads the share image; it gets its own random id, unrelated to the parent-link token,
   // so the share link shows the picture only and never opens the child's card.
@@ -568,7 +642,7 @@ ${row ? `<meta property="og:title" content="${title}"><meta property="og:descrip
   });
 
   // ---------- dispatcher ----------
-  return async function handler(req, res) {
+  async function handler(req, res) {
     const url = new URL(req.url, 'http://localhost');
     try {
       let matched = null, params = null, methodMismatch = false;
@@ -595,4 +669,7 @@ ${row ? `<meta property="og:title" content="${title}"><meta property="og:descrip
       send(res, 500, { error: 'שגיאת שרת' });
     }
   };
+  // Local development runs the reminder on a timer instead of Vercel Cron.
+  handler.runReminders = async () => (pushEnabled ? sendDailyReminders(await init(), await getSender()) : null);
+  return handler;
 }
