@@ -108,6 +108,7 @@ function validateReading(b, { allowStaff, currentType } = {}) {
     enjoyment: int(b.enjoyment, { min: 1, max: 5, name: 'איך היה' }),
     notes: str(b.notes, 1000),
   };
+  r.auto_assessment = school ? validateAutoAssessment(b.auto_assessment) : null;
   // Pace check, fluency and comprehension are assessed by school staff only.
   if (!school && listener_type !== currentType) {
     r.timed_words = r.timed_seconds = r.errors = r.fluency = r.comprehension = null;
@@ -116,6 +117,22 @@ function validateReading(b, { allowStaff, currentType } = {}) {
   if (r.timed_words === null) { r.timed_seconds = null; r.errors = null; }
   if (r.errors !== null && r.errors > r.timed_words) throw new HttpError(400, 'מספר השגיאות גדול ממספר המילים');
   return r;
+}
+
+/** Automatic reading check (prototype): keep only known numeric fields – never the transcript or audio. */
+function validateAutoAssessment(v) {
+  if (v === undefined || v === null || v === '') return null;
+  let o = v;
+  if (typeof v === 'string') { try { o = JSON.parse(v); } catch { throw new HttpError(400, 'נתוני בדיקה אוטומטית לא תקינים'); } }
+  if (!o || typeof o !== 'object') return null;
+  const n = (x, max = 5000) => int(x, { max, name: 'בדיקה אוטומטית' }) ?? 0;
+  const side = (x = {}) => ({ words: n(x.words), errors: n(x.errors), seconds: n(x.seconds, 3600) });
+  return JSON.stringify({
+    engine: o.engine === 'webspeech' ? 'webspeech' : 'other',
+    auto: side(o.auto), final: side(o.final),
+    corrections: n(o.corrections),
+    text_words: n(o.text_words, 20000),
+  });
 }
 
 function validateStudent(b) {
@@ -134,7 +151,7 @@ function validateStudent(b) {
 }
 
 const READING_COLS = ['read_on', 'listener_type', 'listener_name', 'minutes', 'book_title', 'pages',
-  'timed_words', 'timed_seconds', 'errors', 'fluency', 'comprehension', 'enjoyment', 'notes'];
+  'timed_words', 'timed_seconds', 'errors', 'fluency', 'comprehension', 'enjoyment', 'notes', 'auto_assessment'];
 const STUDENT_PUBLIC_COLS = 'id, first_name, last_name, gender, grade, class_name, wcpm_goal, weekly_minutes_goal, active';
 
 // ---------- app ----------
@@ -195,6 +212,7 @@ export function createApp(dbOrPromise, {
         delete r.created_by_name; delete r.created_by;
         // Professional assessments stay with the staff; families see the pace result only.
         if (r.source === 'staff') { delete r.notes; delete r.fluency; delete r.comprehension; }
+        delete r.auto_assessment;
       }
     }
     return { student: s, readings, stats: computeStats(readings, student) };

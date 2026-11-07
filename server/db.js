@@ -63,6 +63,9 @@ export const SCHEMA_FOR_TESTS = [
   )`,
   `CREATE INDEX IF NOT EXISTS readings_student_idx ON readings (student_id, read_on)`,
 
+  // Prototype: automatic reading check (speech recognition) – automatic vs. teacher-corrected counts.
+  `ALTER TABLE readings ADD COLUMN IF NOT EXISTS auto_assessment TEXT`,
+
   `ALTER TABLE students ADD COLUMN IF NOT EXISTS gender TEXT CHECK (gender IN ('m','f'))`,
 
   // Images parents chose to share (first name only). Removed after 180 days, or with the student.

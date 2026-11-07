@@ -189,3 +189,21 @@ test('share titles are HTML-escaped on the public page', async () => {
   assert.ok(!page.includes('<script>alert'));
   assert.ok(page.includes('&lt;script&gt;'));
 });
+
+test('automatic reading check (prototype): saved for school staff only, sanitized, hidden from parents', async () => {
+  const staff = await login('boss@school.org');
+  const assessment = { engine: 'webspeech', text_words: 80, corrections: 2, transcript: 'SHOULD NOT BE STORED',
+    auto: { words: 50, errors: 1, seconds: 60 }, final: { words: 50, errors: 3, seconds: 60 } };
+  const r = (await call('POST', `/api/students/${kidA}/readings`, { cookie: staff, body: reading({
+    listener_type: 'homeroom', timed_words: 50, timed_seconds: 60, errors: 3, auto_assessment: JSON.stringify(assessment),
+  }) })).data.reading;
+  const saved = JSON.parse(r.auto_assessment);
+  assert.equal(saved.corrections, 2);
+  assert.equal(saved.auto.errors, 1);
+  assert.equal(saved.final.errors, 3);
+  assert.equal(saved.transcript, undefined);
+  const fam = (await call('POST', `/api/students/${kidA}/readings`, { cookie: staff, body: reading({ listener_type: 'parent', auto_assessment: assessment }) })).data.reading;
+  assert.equal(fam.auto_assessment, null);
+  const seen = (await call('GET', `/api/family/${tokenA}`)).data.readings.find((x) => x.id === r.id);
+  assert.equal(seen.auto_assessment, undefined);
+});

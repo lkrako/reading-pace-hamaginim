@@ -11,6 +11,7 @@ import {
   FLUENCY, COMPREHENSION, ENJOYMENT,
 } from '/scales.js';
 import { TIERS, computeAchievements, earnedIds, earnedCount, totalLevels, maxStreak } from '/achievements.js';
+import { tokenizeText, wordsOf, alignReading, scoreReading } from '/reading-align.js';
 
 /** Gendered Hebrew: g(student, 'קרא', 'קראה') → by the student's gender, or 'קרא/ה' when unknown. */
 const g = (st, m, f, both = `${m}/${f}`) => (st?.gender === 'f' ? f : st?.gender === 'm' ? m : both);
@@ -199,6 +200,14 @@ function chartsSection(stats) {
   );
 }
 
+function autoBadge(json) {
+  let a = null;
+  try { a = JSON.parse(json); } catch { return null; }
+  const tip = `בדיקה אוטומטית (ניסיוני): ${a.auto.words} מילים, ${a.auto.errors} שגיאות` +
+    (a.corrections ? ` · אחרי ${a.corrections} תיקוני מורה: ${a.final.words} מילים, ${a.final.errors} שגיאות` : ' · ללא תיקונים');
+  return h('div', { class: 'auto-badge', title: tip }, a.corrections ? `🎙️ ✏️${a.corrections}` : '🎙️');
+}
+
 function readingsTable(readings, { canEdit, onEdit, onDelete, showWho }) {
   if (!readings.length) return h('p', { class: 'empty' }, 'עדיין אין רישומי קריאה. זה הזמן להתחיל! 📚');
   return h('div', { class: 'table-wrap' }, h('table', {},
@@ -212,7 +221,8 @@ function readingsTable(readings, { canEdit, onEdit, onDelete, showWho }) {
       h('td', {}, r.minutes),
       h('td', {}, r.book_title || '—', r.pages ? h('div', { class: 'muted small' }, `${r.pages} עמ׳`) : null),
       h('td', {}, r.wcpm != null
-        ? [h('strong', {}, r.wcpm), h('div', { class: 'muted small' }, `${r.timed_words} מילים · ${r.errors ?? 0} שגיאות`)]
+        ? [h('strong', {}, r.wcpm), h('div', { class: 'muted small' }, `${r.timed_words} מילים · ${r.errors ?? 0} שגיאות`),
+          r.auto_assessment ? autoBadge(r.auto_assessment) : null]
         : '—'),
       h('td', { class: 'hide-sm' }, FLUENCY[r.fluency]?.short || '—'),
       h('td', { class: 'hide-sm' }, COMPREHENSION[r.comprehension]?.short || '—'),
@@ -274,6 +284,198 @@ function emojiPicker(name, value, { big = false } = {}) {
   })), value, { cls: `emoji-pick${big ? ' big' : ''}`, toggle: true });
 }
 
+// ---------- prototype: automatic reading check with speech recognition (school staff only) ----------
+
+const RECENT_TEXTS_KEY = 'rc_auto_texts';
+const recentTexts = () => { try { return JSON.parse(localStorage.getItem(RECENT_TEXTS_KEY) || '[]'); } catch { return []; } };
+function rememberText(text) {
+  const list = [text, ...recentTexts().filter((t) => t !== text)].slice(0, 8);
+  try { localStorage.setItem(RECENT_TEXTS_KEY, JSON.stringify(list)); } catch { /* ignore */ }
+}
+
+/**
+ * Panel: the teacher pastes a (vocalized) text, the child reads aloud, the browser's speech recognition
+ * transcribes, and the transcript is aligned with the text. The teacher can then tap words to correct the result
+ * (e.g. nikud errors, which speech recognition cannot hear). onApply({ words, errors, seconds, assessment }).
+ */
+function autoReadingCheck({ onApply }) {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const body = h('div', { class: 'auto-body', hidden: true });
+  const toggle = h('button', { type: 'button', class: 'auto-toggle', onclick: () => { body.hidden = !body.hidden; } },
+    '🎙️ בדיקה אוטומטית עם זיהוי דיבור ', h('span', { class: 'beta' }, 'ניסיוני'));
+  const panel = h('div', { class: 'auto-check' }, toggle, body);
+
+  if (!SR) {
+    body.append(h('p', { class: 'error' }, 'הדפדפן הזה לא תומך בזיהוי דיבור. יש לפתוח את האפליקציה ב-Chrome (מחשב או אנדרואיד) או ב-Safari מעודכן.'));
+    return panel;
+  }
+
+  // ----- stage 1: setup -----
+  function setup(prefill = '') {
+    const textArea = h('textarea', { class: 'auto-text-input', rows: 5, placeholder: 'מדביקים כאן את הטקסט שהתלמיד/ה יקרא/ו (אפשר עם ניקוד)' }, prefill);
+    const recent = recentTexts();
+    const recentSel = recent.length ? h('select', { 'aria-label': 'טקסטים אחרונים', onchange: (e) => { if (e.target.value !== '') textArea.value = recent[+e.target.value]; } },
+      h('option', { value: '' }, 'טקסטים אחרונים…'),
+      recent.map((t, i) => h('option', { value: i }, t.replace(/[֑-ׇ]/g, '').split(/\s+/).slice(0, 6).join(' ') + '…'))) : null;
+    const duration = h('select', { 'aria-label': 'משך הבדיקה' },
+      [30, 60, 90, 120].map((sec) => h('option', { value: sec, selected: sec === 60 }, `${sec} שניות`)));
+    const err = errorBox();
+    body.replaceChildren(
+      h('p', { class: 'small muted' }, 'התלמיד/ה קוראים בקול מהמסך. האפליקציה מקשיבה, עוקבת אחרי הטקסט ומחשבת קצב ודיוק. בסוף אפשר לתקן ידנית.'),
+      recentSel,
+      textArea,
+      h('div', { class: 'row' }, h('label', { class: 'row small' }, 'משך:', duration),
+        h('button', { type: 'button', class: 'primary', onclick: () => {
+          const text = textArea.value.trim();
+          if (wordsOf(text).length < 5) return showError(err, { message: 'יש להדביק טקסט של 5 מילים לפחות' });
+          rememberText(text);
+          read(text, +duration.value);
+        } }, '▶️ התחלת קריאה')),
+      err,
+      h('p', { class: 'tiny muted' }, '🔒 הקול מעובד על ידי שירות זיהוי הדיבור של הדפדפן (ב-Chrome: Google). האפליקציה לא שומרת הקלטה או תמלול, רק את המספרים.'));
+  }
+
+  // ----- stage 2: reading -----
+  function read(text, limitSec) {
+    const tokens = tokenizeText(text);
+    const ref = wordsOf(text);
+    const spans = [];
+    const display = h('div', { class: 'auto-text', dir: 'rtl' }, tokens.map((t) => {
+      if (!t.word) return t.text;
+      const sp = h('span', { class: 'w' }, t.text); spans.push(sp); return sp;
+    }));
+    const clock = h('div', { class: 'auto-clock' }, `${limitSec}`);
+    const status = h('div', { class: 'auto-status' }, '🎙️ מקשיבים… אפשר להתחיל לקרוא');
+    const stopBtn = h('button', { type: 'button', class: 'danger' }, '⏹️ סיום');
+    body.replaceChildren(h('div', { class: 'row spread' }, status, h('div', { class: 'row' }, clock, stopBtn)), display);
+
+    let finals = [], interim = '', running = true, finished = false, endTime = null, rec = null, lastError = null;
+    const startTime = Date.now();
+    const heardWords = () => wordsOf(`${finals.join(' ')} ${interim}`);
+
+    const paint = () => {
+      const { status: st, extent } = alignReading(ref, heardWords());
+      spans.forEach((sp, i) => { sp.className = `w ${i < extent ? (st[i] === 'ok' ? 'done' : 'miss') : ''}${i === extent ? ' here' : ''}`; });
+      spans[extent]?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      if (extent === ref.length && running) stop(); // the whole text was read
+    };
+
+    const startRec = () => {
+      rec = new SR();
+      rec.lang = 'he-IL'; rec.continuous = true; rec.interimResults = true; rec.maxAlternatives = 1;
+      rec.onresult = (e) => {
+        interim = '';
+        for (let i = e.resultIndex; i < e.results.length; i++) {
+          const t = e.results[i][0].transcript;
+          if (e.results[i].isFinal) finals.push(t); else interim += ` ${t}`;
+        }
+        paint();
+      };
+      rec.onerror = (e) => {
+        if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
+          running = false; lastError = 'אין הרשאה למיקרופון. יש לאשר גישה למיקרופון בדפדפן ולנסות שוב.';
+        } else if (e.error !== 'no-speech' && e.error !== 'aborted') lastError = `שגיאת זיהוי דיבור (${e.error})`;
+      };
+      // Mobile browsers end recognition after a pause – restart until time is up.
+      rec.onend = () => { if (running) { try { rec.start(); } catch { startRec(); } } else finish(); };
+      rec.start();
+    };
+
+    const timer = setInterval(() => {
+      const left = limitSec - Math.floor((Date.now() - startTime) / 1000);
+      clock.textContent = String(Math.max(0, left));
+      if (left <= 0) stop();
+    }, 250);
+
+    function stop() {
+      if (!running) return;
+      running = false; endTime = Date.now();
+      clearInterval(timer);
+      status.textContent = '⏳ מסיימים…';
+      try { rec.stop(); } catch { /* ignore */ }
+      setTimeout(finish, 2500); // in case onend never fires
+    }
+    function finish() {
+      if (finished) return;
+      finished = true; clearInterval(timer);
+      endTime ??= Date.now();
+      if (lastError && !finals.length && !interim) { setup(text); body.prepend(h('p', { class: 'error' }, lastError)); return; }
+      const seconds = Math.max(10, Math.round((endTime - startTime) / 1000));
+      results(text, tokens, ref, alignReading(ref, heardWords()), seconds);
+    }
+    stopBtn.addEventListener('click', stop);
+    try { startRec(); } catch (e) { running = false; finish(); }
+  }
+
+  // ----- stage 3: results + teacher corrections -----
+  function results(text, tokens, ref, aligned, seconds) {
+    const auto = aligned.status;
+    const cur = [...auto];
+    const autoScore = scoreReading(auto, seconds);
+    const summary = h('div', { class: 'auto-summary' });
+    const spans = [];
+    const isErr = (s) => s === 'sub' || s === 'skip' || s === 'err';
+    const display = h('div', { class: 'auto-text result', dir: 'rtl' }, tokens.map((t) => {
+      if (!t.word) return t.text;
+      const i = spans.length;
+      const sp = h('span', { class: 'w', role: 'button', tabIndex: 0 }, t.text);
+      const flip = () => {
+        cur[i] = cur[i] === 'ok' ? 'err' : cur[i] === 'unread' ? 'ok' : (isErr(cur[i]) && auto[i] === 'unread') ? 'unread' : 'ok';
+        draw();
+      };
+      sp.addEventListener('click', flip);
+      sp.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); flip(); } });
+      spans.push(sp); return sp;
+    }));
+
+    const finalScore = () => scoreReading(cur.map((s) => (s === 'err' ? 'sub' : s)), seconds);
+    const corrections = () => cur.filter((s, i) => (s === 'ok') !== (auto[i] === 'ok') || (s === 'unread') !== (auto[i] === 'unread')).length;
+
+    function draw() {
+      spans.forEach((sp, i) => {
+        const s = cur[i];
+        sp.className = `w ${s === 'ok' ? 'done' : s === 'unread' ? '' : 'miss'}${s !== auto[i] ? ' fixed' : ''}`;
+        sp.title = s === 'unread' ? 'לא נקרא' : s === 'ok' ? 'נקרא נכון' : aligned.heard[i] && s === 'sub' ? `נשמע: ${aligned.heard[i]}` : 'שגיאה / דילוג';
+      });
+      const sc = finalScore();
+      const stars = sc.accuracy >= 97 ? '⭐⭐⭐' : sc.accuracy >= 90 ? '⭐⭐' : sc.words ? '⭐' : '';
+      summary.replaceChildren(
+        h('div', { class: 'auto-stars' }, stars),
+        h('div', { class: 'auto-nums' },
+          h('div', {}, h('strong', {}, sc.wcpm), h('span', {}, 'מילים נכונות בדקה')),
+          h('div', {}, h('strong', {}, `${sc.accuracy}%`), h('span', {}, 'דיוק')),
+          h('div', {}, h('strong', {}, sc.words), h('span', {}, 'מילים נקראו')),
+          h('div', {}, h('strong', {}, sc.errors), h('span', {}, 'שגיאות')),
+          h('div', {}, h('strong', {}, seconds), h('span', {}, 'שניות'))),
+        corrections() ? h('p', { class: 'tiny muted' }, `✏️ ${corrections()} תיקונים ידניים (לפני התיקון: ${autoScore.words} מילים, ${autoScore.errors} שגיאות)`) : null);
+    }
+    draw();
+
+    body.replaceChildren(
+      summary,
+      h('p', { class: 'small auto-legend' }, h('span', { class: 'w done' }, 'נכון'), ' ', h('span', { class: 'w miss' }, 'שגיאה / דילוג'), ' ', h('span', { class: 'w' }, 'לא נקרא')),
+      h('p', { class: 'small warn-note' }, '👂 זיהוי הדיבור לא שומע שגיאות ניקוד. אם שמעתם שגיאה, לחצו על המילה כדי לסמן אותה (לחיצה נוספת מבטלת). אפשר ללחוץ גם על מילה שלא זוהתה אבל נקראה נכון.'),
+      display,
+      h('div', { class: 'row' },
+        h('button', { type: 'button', class: 'primary', onclick: () => {
+          const sc = finalScore();
+          onApply({
+            words: sc.words, errors: sc.errors, seconds,
+            assessment: {
+              engine: 'webspeech', text_words: ref.length, corrections: corrections(),
+              auto: { words: autoScore.words, errors: autoScore.errors, seconds },
+              final: { words: sc.words, errors: sc.errors, seconds },
+            },
+          });
+          toast('התוצאות הועברו לבדיקת הקצב ✅');
+        } }, '✅ העברת התוצאות לבדיקת הקצב'),
+        h('button', { type: 'button', onclick: () => setup(text) }, '🔁 בדיקה חוזרת')));
+  }
+
+  setup();
+  return panel;
+}
+
 /** Staff reading form: school staff (full assessment) or family member (minutes + how it was). */
 function readingForm({ initial = {}, title, onSave }) {
   const err = errorBox();
@@ -291,6 +493,7 @@ function readingForm({ initial = {}, title, onSave }) {
   fillSelect();
 
   const wcpmOut = h('strong', { class: 'wcpm-out' }, '—');
+  const autoInput = h('input', { type: 'hidden', name: 'auto_assessment', value: initial.auto_assessment || '' });
   const schoolOnly = h('div', { class: 'grid' },
     h('fieldset', {},
       h('legend', {}, '⏱️ בדיקת קצב (לא חובה)'),
@@ -299,7 +502,15 @@ function readingForm({ initial = {}, title, onSave }) {
         h('label', {}, 'מילים שנקראו', h('input', { type: 'number', name: 'timed_words', min: 1, max: 2000, inputMode: 'numeric', value: v('timed_words') })),
         h('label', {}, 'זמן הבדיקה (שניות)', h('input', { type: 'number', name: 'timed_seconds', min: 10, max: 600, inputMode: 'numeric', value: v('timed_seconds', 60) })),
         h('label', {}, 'מספר שגיאות', h('input', { type: 'number', name: 'errors', min: 0, max: 2000, inputMode: 'numeric', value: v('errors') })),
-        h('div', {}, h('div', { class: 'muted small' }, 'קצב (מילים נכונות בדקה)'), wcpmOut))),
+        h('div', {}, h('div', { class: 'muted small' }, 'קצב (מילים נכונות בדקה)'), wcpmOut)),
+      autoInput,
+      autoReadingCheck({ onApply: ({ words, errors, seconds, assessment }) => {
+        form.elements.timed_words.value = words;
+        form.elements.timed_seconds.value = seconds;
+        form.elements.errors.value = errors;
+        autoInput.value = JSON.stringify(assessment);
+        updateWcpm();
+      } })),
     h('div', {}, h('div', { class: 'field-title' }, 'שטף והבעה'), scalePicker('fluency', FLUENCY, initial.fluency)),
     h('div', {}, h('div', { class: 'field-title' }, 'הבנת הנקרא'), scalePicker('comprehension', COMPREHENSION, initial.comprehension)),
   );
