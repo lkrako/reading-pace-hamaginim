@@ -718,13 +718,16 @@ function stickerDetail(st, a, { canShare }) {
       h('button', { onclick: closeModal }, 'סגירה'))));
 }
 
-function stickersSection(st, achievements, { newIds = new Set(), canShare = false, stats, readings = [] } = {}) {
+/** opts.collapsed: render as a closed <details> whose summary is the heading + count (staff view). */
+function stickersSection(st, achievements, { newIds = new Set(), canShare = false, stats, readings = [], collapsed = false } = {}) {
   const earned = earnedCount(achievements), total = totalLevels(achievements);
   const sorted = [...achievements].sort((x, y) => (y.level > 0) - (x.level > 0) || (y.next?.progress ?? 1) - (x.next?.progress ?? 1));
-  return h('section', { class: 'fam-card' },
-    h('div', { class: 'row spread' },
-      h('h2', {}, `🌟 המדבקות של ${st.first_name}`),
-      h('span', { class: 'pill' }, `${earned} מתוך ${total}`)),
+  const title = h('h2', {}, `🌟 המדבקות של ${st.first_name}`);
+  const count = h('span', { class: 'pill' }, `${earned} מתוך ${total}`);
+  return h(collapsed ? 'details' : 'section', { class: collapsed ? 'fam-card fold-card' : 'fam-card' },
+    collapsed
+      ? h('summary', {}, title, h('span', { class: 'row' }, count, h('span', { class: 'fold-arrow', 'aria-hidden': 'true' }, '▾')))
+      : h('div', { class: 'row spread' }, title, count),
     h('p', { class: 'muted small' }, 'לכל מדבקה 5 רמות: 🥉 ארד · 🥈 כסף · 🥇 זהב · 💎 יהלום · 👑 אגדה. לוחצים על מדבקה כדי לראות מה צריך לרמה הבאה.'),
     h('div', { class: 'achs' }, sorted.map((a) => stickerCard(a, {
       isNew: [...newIds].some((id) => id.startsWith(`${a.key}:`)),
@@ -1288,7 +1291,7 @@ async function studentView(id) {
           await api('DELETE', `/api/readings/${r.id}`); toast('נמחק'); reload();
         },
       })),
-    stickersSection(st, computeAchievements(readings, st, stats)),
+    stickersSection(st, computeAchievements(readings, st, stats), { collapsed: true }),
     parentLinkSection(st),
   );
 }
