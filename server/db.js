@@ -65,6 +65,15 @@ export const SCHEMA_FOR_TESTS = [
 
   `ALTER TABLE students ADD COLUMN IF NOT EXISTS gender TEXT CHECK (gender IN ('m','f'))`,
 
+  // Images parents chose to share (first name only). Removed after 180 days, or with the student.
+  `CREATE TABLE IF NOT EXISTS share_images (
+    id         TEXT PRIMARY KEY,
+    student_id INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+    title      TEXT NOT NULL,
+    data       TEXT NOT NULL,          -- base64 JPEG
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  )`,
+
   `CREATE TABLE IF NOT EXISTS migrations (name TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())`,
 
   // v2: finer rating scales (fluency/comprehension 1-4 → 1-6, "how was it" 1-3 → 1-5) and split listener types.

@@ -1,6 +1,6 @@
 // API request handler. Used by the Vercel function (api/index.js) and by the local dev server.
 import {
-  generateAccessToken, createSession, getSessionUser, destroySession, destroyUserSessions,
+  generateAccessToken, generateShareId, createSession, getSessionUser, destroySession, destroyUserSessions,
   isStaff, isAdmin, RateLimiter, cleanup,
 } from './auth.js';
 import { newOAuthState, authorizationUrl, exchangeCode } from './google.js';
@@ -31,7 +31,7 @@ function parseCookies(req) {
 const clientIp = (req) =>
   String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.socket?.remoteAddress || 'unknown';
 
-async function readJson(req) {
+async function readJson(req, maxBytes = 100_000) {
   if (!['POST', 'PUT', 'DELETE'].includes(req.method)) return {};
   const hasBody = Number(req.headers['content-length'] || 0) > 0 || req.headers['transfer-encoding'];
   if (!hasBody) return {};
@@ -48,12 +48,12 @@ async function readJson(req) {
     const chunks = []; let size = 0;
     for await (const c of req) {
       size += c.length;
-      if (size > 100_000) throw new HttpError(413, 'הבקשה גדולה מדי');
+      if (size > maxBytes) throw new HttpError(413, 'הבקשה גדולה מדי');
       chunks.push(c);
     }
     text = Buffer.concat(chunks).toString('utf8');
   }
-  if (text.length > 100_000) throw new HttpError(413, 'הבקשה גדולה מדי');
+  if (text.length > maxBytes) throw new HttpError(413, 'הבקשה גדולה מדי');
   try { return text ? JSON.parse(text) : {}; } catch { throw new HttpError(400, 'JSON לא תקין'); }
 }
 
@@ -429,6 +429,58 @@ export function createApp(dbOrPromise, {
     return { ok: true };
   });
 
+  // ----- shared progress images -----
+  // A parent uploads the share image; it gets its own random id, unrelated to the parent-link token,
+  // so the share link shows the picture only and never opens the child's card.
+  const SHARE_MAX_BYTES = 900_000;
+  route('POST', '/api/family/([A-Za-z0-9_-]+)/share', { public: true, maxBody: 1_300_000 }, async ({ db, req, params, body }) => {
+    const s = await studentFromToken(db, req, params[0]);
+    const m = /^data:image\/jpeg;base64,([A-Za-z0-9+/=]+)$/.exec(String(body.image || ''));
+    if (!m) throw new HttpError(400, 'תמונה לא תקינה');
+    const bytes = Buffer.from(m[1], 'base64');
+    if (bytes.length > SHARE_MAX_BYTES || bytes[0] !== 0xff || bytes[1] !== 0xd8 || bytes[2] !== 0xff) throw new HttpError(400, 'תמונה לא תקינה');
+    const limiter = new RateLimiter(db, { prefix: 'share', maxAttempts: 30, windowSeconds: 86400 });
+    if (await limiter.isBlocked(String(s.id))) throw new HttpError(429, 'הגעתם למגבלת השיתופים להיום. נסו שוב מחר');
+    await limiter.fail(String(s.id));
+    const id = generateShareId();
+    await db.query('INSERT INTO share_images (id, student_id, title, data) VALUES ($1, $2, $3, $4)',
+      [id, s.id, str(body.title, 120) || 'הישג בקריאה', bytes.toString('base64')]);
+    return { id, url: `${baseUrl(req)}/s/${id}` };
+  });
+
+  const loadShare = async (db, id) => {
+    const row = /^[A-Za-z0-9_-]{22}$/.test(id) ? await db.one('SELECT * FROM share_images WHERE id = $1', [id]) : null;
+    if (!row) throw new HttpError(404, 'התמונה לא נמצאה');
+    return row;
+  };
+
+  route('GET', '/api/share/([A-Za-z0-9_-]+)\\.jpg', { public: true }, async ({ db, params, res }) => {
+    const row = await loadShare(db, params[0]);
+    const bytes = Buffer.from(row.data, 'base64');
+    res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': bytes.length, 'Cache-Control': 'public, max-age=31536000, immutable' });
+    res.end(bytes);
+  });
+
+  // HTML page behind /s/<id>: shows the picture and gives WhatsApp a preview (og:image).
+  route('GET', '/api/share-page/([A-Za-z0-9_-]+)', { public: true }, async ({ db, params, req, res }) => {
+    let row = null;
+    try { row = await loadShare(db, params[0]); } catch { /* 404 page below */ }
+    const esc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+    const img = row ? `${baseUrl(req)}/api/share/${row.id}.jpg` : '';
+    const title = row ? esc(row.title) : 'התמונה לא נמצאה';
+    const html = `<!doctype html><html lang="he" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex">
+<title>${title}</title>
+${row ? `<meta property="og:title" content="${title}"><meta property="og:description" content="בקצב הקריאה · המגינים">
+<meta property="og:image" content="${img}"><meta property="og:image:type" content="image/jpeg">
+<meta property="og:image:width" content="1080"><meta property="og:image:height" content="1080"><meta name="twitter:card" content="summary_large_image">` : ''}
+<link rel="icon" href="/icon.svg"><link rel="stylesheet" href="/styles.css"></head>
+<body class="share-page"><main>${row ? `<img src="/api/share/${row.id}.jpg" alt="${title}" width="1080" height="1080">`
+    : '<p>התמונה לא נמצאה או שפג תוקפה.</p>'}<p class="muted">📚 בקצב הקריאה · המגינים</p></main></body></html>`;
+    res.writeHead(row ? 200 : 404, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': row ? 'public, max-age=3600' : 'no-store' });
+    res.end(html);
+  });
+
   // ---------- dispatcher ----------
   return async function handler(req, res) {
     const url = new URL(req.url, 'http://localhost');
@@ -448,7 +500,7 @@ export function createApp(dbOrPromise, {
         if (!user || !isStaff(user)) throw new HttpError(401, 'יש להתחבר');
         if (matched.adminOnly && !isAdmin(user)) throw new HttpError(403, 'אין הרשאה');
       }
-      const body = await readJson(req);
+      const body = await readJson(req, matched.maxBody);
       const result = await matched.handler({ db, req, res, user, params, body, query: url.searchParams });
       if (!res.headersSent) send(res, 200, result);
     } catch (err) {

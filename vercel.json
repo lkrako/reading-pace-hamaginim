@@ -11,6 +11,10 @@
       "destination": "/api/index?path=:path*"
     },
     {
+      "source": "/s/:id",
+      "destination": "/api/index?path=share-page/:id"
+    },
+    {
       "source": "/p/:token",
       "destination": "/index.html"
     }

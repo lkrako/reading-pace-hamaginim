@@ -495,7 +495,9 @@ function drawShareCard({ icon, badge, lines }) {
   ctx.textAlign = 'center'; ctx.direction = 'rtl'; ctx.textBaseline = 'middle';
   ctx.font = `220px ${FONT}`; ctx.fillText(icon, S / 2, 330);
   if (badge) { ctx.font = `120px ${FONT}`; ctx.fillText(badge, S / 2 + 140, 420); }
-  let y = 580;
+  // Center the text block between the icon (ends ~y=450) and the footer (~y=880), whatever the number of lines.
+  const block = lines.reduce((sum, l) => sum + l.size * 1.45, 0);
+  let y = 450 + Math.max(0, (430 - block) / 2) + lines[0].size * 0.6;
   for (const l of lines) {
     ctx.font = `${l.weight || 600} ${l.size}px ${FONT}`;
     ctx.fillStyle = l.color || '#1f2933';
@@ -507,23 +509,41 @@ function drawShareCard({ icon, badge, lines }) {
   return c;
 }
 
+let familyToken = null; // set by familyView; sharing is available on the parent link only
+const shareUrlCache = new Map();
+
+/** Share window: the image is uploaded once and gets its own link; options are copy-link and WhatsApp. */
 async function shareCanvas(canvas, { title, text }) {
-  const blob = await new Promise((res) => canvas.toBlob(res, 'image/png'));
-  const file = new File([blob], 'reading-achievement.png', { type: 'image/png' });
-  if (navigator.canShare?.({ files: [file] })) {
-    try { await navigator.share({ files: [file], title, text }); return; }
-    catch (e) { if (e.name === 'AbortError') return; }
-  }
-  // Fallback (mostly desktop): preview + download / WhatsApp / copy.
-  const dataUrl = canvas.toDataURL('image/png');
-  openModal(h('div', { class: 'grid share-fallback' },
+  const image = canvas.toDataURL('image/jpeg', 0.9);
+  const err = errorBox();
+  const status = h('p', { class: 'muted small center' }, '⏳ מכינים קישור לתמונה…');
+  const copyBtn = h('button', { class: 'share-opt copy', disabled: true }, '🔗 העתקת קישור לתמונה');
+  const waBtn = h('a', { class: 'share-opt wa disabled', target: '_blank', rel: 'noopener noreferrer', 'aria-disabled': 'true' }, '💬 שיתוף בוואטסאפ');
+  openModal(h('div', { class: 'grid share-sheet' },
     h('h2', {}, '📤 שיתוף'),
-    h('img', { src: dataUrl, alt: title, class: 'share-preview' }),
-    h('div', { class: 'row center-row' },
-      h('a', { class: 'btn primary-link', href: dataUrl, download: 'reading-achievement.png' }, '⬇️ הורדת התמונה'),
-      h('a', { class: 'btn', href: `https://wa.me/?text=${encodeURIComponent(text)}`, target: '_blank', rel: 'noopener noreferrer' }, '💬 וואטסאפ'),
-      h('button', { onclick: async () => { await navigator.clipboard.writeText(text); toast('הטקסט הועתק'); } }, '📋 העתקת הטקסט')),
+    h('img', { src: image, alt: title, class: 'share-preview' }),
+    status,
+    h('div', { class: 'share-opts' }, waBtn, copyBtn),
+    err,
+    h('p', { class: 'muted small center' }, '🔒 בקישור רואים רק את התמונה. הוא לא פותח את כרטיס הקריאה.'),
     h('button', { onclick: closeModal }, 'סגירה')));
+
+  let url = shareUrlCache.get(image);
+  try {
+    if (!url) {
+      url = (await api('POST', `/api/family/${encodeURIComponent(familyToken)}/share`, { image, title })).url;
+      shareUrlCache.set(image, url);
+    }
+  } catch (e) { status.remove(); showError(err, e); return; }
+
+  status.textContent = 'הקישור מוכן!';
+  waBtn.href = `https://wa.me/?text=${encodeURIComponent(`${text}\n${url}`)}`;
+  waBtn.classList.remove('disabled'); waBtn.removeAttribute('aria-disabled');
+  copyBtn.disabled = false;
+  copyBtn.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(url); toast('הקישור לתמונה הועתק 🔗'); }
+    catch { status.replaceChildren(h('input', { readOnly: true, dir: 'ltr', value: url, class: 'share-link', onfocus: (e) => e.target.select() })); }
+  });
 }
 
 function shareSticker(st, a) {
@@ -720,6 +740,7 @@ async function familyView(token, { celebrateAfter = false } = {}) {
     return;
   }
   const { student: st, readings, stats } = data;
+  familyToken = token;
   document.title = `הכרטיס של ${st.first_name} – בקצב הקריאה`;
   const achievements = computeAchievements(readings, st, stats);
   const newIds = takeNewIds(st, earnedIds(achievements));

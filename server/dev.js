@@ -32,6 +32,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     for (const { key, value } of securityHeaders) if (key !== 'Strict-Transport-Security') res.setHeader(key, value);
     const { pathname } = new URL(req.url, 'http://localhost');
     if (pathname.startsWith('/api/')) return api(req, res);
+    if (/^\/s\/[A-Za-z0-9_-]+$/.test(pathname)) { req.url = `/api/share-page/${pathname.slice(3)}`; return api(req, res); }
     let file = pathname === '/' || /^\/p\/[A-Za-z0-9_-]+$/.test(pathname) ? 'index.html' : pathname.slice(1);
     const full = path.join(publicDir, path.normalize(file));
     if (!full.startsWith(publicDir + path.sep) || !fs.existsSync(full) || fs.statSync(full).isDirectory()) {

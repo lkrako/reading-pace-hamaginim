@@ -158,3 +158,34 @@ test('school staff readings record pace, 6-level fluency & comprehension; famili
   assert.equal(seen.fluency, undefined);
   assert.equal(seen.comprehension, undefined);
 });
+
+test('sharing: a parent uploads an image and gets a separate link that shows only the picture', async () => {
+  const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(200, 1)]);
+  const image = `data:image/jpeg;base64,${jpeg.toString('base64')}`;
+  const r = await call('POST', `/api/family/${tokenA}/share`, { body: { image, title: 'ההתקדמות של נועה' } });
+  assert.equal(r.status, 200);
+  assert.match(r.data.url, /\/s\/[A-Za-z0-9_-]{22}$/);
+  assert.ok(!r.data.url.includes(tokenA), 'share link must not contain the parent token');
+
+  const img = await fetch(`${base}/api/share/${r.data.id}.jpg`);
+  assert.equal(img.headers.get('content-type'), 'image/jpeg');
+  assert.deepEqual(Buffer.from(await img.arrayBuffer()), jpeg);
+
+  const page = await (await fetch(`${base}/api/share-page/${r.data.id}`)).text();
+  assert.match(page, /og:image" content="http:\/\/[^"]+\/api\/share\/[A-Za-z0-9_-]{22}\.jpg"/);
+  assert.ok(!page.includes(tokenA));
+  assert.ok(page.includes('ההתקדמות של נועה'));
+
+  // Not an image / wrong token / missing share
+  assert.equal((await call('POST', `/api/family/${tokenA}/share`, { body: { image: 'data:image/jpeg;base64,AAAA' } })).status, 400);
+  assert.equal((await call('POST', `/api/family/${'B'.repeat(32)}/share`, { body: { image } })).status, 404);
+  assert.equal((await fetch(`${base}/api/share-page/${'x'.repeat(22)}`)).status, 404);
+});
+
+test('share titles are HTML-escaped on the public page', async () => {
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
+  const r = await call('POST', `/api/family/${tokenA}/share`, { body: { image: `data:image/jpeg;base64,${jpeg.toString('base64')}`, title: '<script>alert(1)</script>' } });
+  const page = await (await fetch(`${base}/api/share-page/${r.data.id}`)).text();
+  assert.ok(!page.includes('<script>alert'));
+  assert.ok(page.includes('&lt;script&gt;'));
+});

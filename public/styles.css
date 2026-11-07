@@ -350,3 +350,21 @@ a.btn.primary-link { background: var(--brand); color: #fff; border-color: var(--
 .unlocked-item { display: flex; align-items: center; justify-content: center; gap: .5rem; font-weight: 700; border: 2px solid var(--tc); background: var(--tbg); border-radius: 12px; padding: .35rem; }
 .ui-icon { font-size: 1.5rem; }
 @media (max-width: 600px) { .achs { grid-template-columns: repeat(2, 1fr); } }
+
+/* ===================== share sheet ===================== */
+.share-sheet { gap: .7rem; }
+.share-opts { display: grid; gap: .55rem; }
+.share-opt {
+  display: flex; align-items: center; justify-content: center; gap: .5rem; font: inherit; font-size: 1.1rem; font-weight: 700;
+  padding: .85rem 1rem; border-radius: 14px; border: none; cursor: pointer; text-decoration: none;
+}
+.share-opt.wa { background: #25d366; color: #fff; }
+.share-opt.wa:hover { background: #1ebe5b; }
+.share-opt.copy { background: var(--brand-soft); color: var(--brand-dark); border: 2px solid var(--brand); }
+.share-opt.disabled, .share-opt:disabled { opacity: .45; pointer-events: none; }
+.share-link { width: 100%; font-family: ui-monospace, monospace; font-size: .85rem; }
+
+/* public page behind a shared link (/s/<id>) */
+body.share-page { background: linear-gradient(135deg, #fff7e6, #ffe4f1); }
+body.share-page main { max-width: 560px; text-align: center; padding-top: 2rem; }
+body.share-page img { width: 100%; height: auto; border-radius: 22px; box-shadow: 0 10px 30px -12px rgba(0,0,0,.35); }

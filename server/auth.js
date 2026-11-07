@@ -7,6 +7,11 @@ export function generateAccessToken() {
   return crypto.randomBytes(24).toString('base64url');
 }
 
+/** Id for a shared image (128 bits); deliberately unrelated to the parent-link token. */
+export function generateShareId() {
+  return crypto.randomBytes(16).toString('base64url');
+}
+
 const sha256 = (s) => crypto.createHash('sha256').update(s).digest('hex');
 
 export async function createSession(db, userId) {
@@ -65,4 +70,5 @@ export class RateLimiter {
 export async function cleanup(db) {
   await db.query('DELETE FROM auth_sessions WHERE expires_at < now()');
   await db.query(`DELETE FROM rate_limits WHERE first_at < now() - interval '1 day'`);
+  await db.query(`DELETE FROM share_images WHERE created_at < now() - interval '180 days'`);
 }
