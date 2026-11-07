@@ -190,13 +190,13 @@ function statTiles(stats) {
 }
 
 function chartsSection(stats) {
-  return h('div', { class: 'grid grid-2' },
-    h('section', { class: 'card' }, h('h2', {}, 'התקדמות בקצב הקריאה'),
-      h('p', { class: 'muted small' }, 'מילים נכונות בדקה (מתוך בדיקות קצב)'),
-      lineChart(stats.wcpm_series, stats.wcpm_goal)),
-    h('section', { class: 'card' }, h('h2', {}, 'דקות קריאה בשבוע'),
-      h('p', { class: 'muted small' }, '8 השבועות האחרונים'),
-      barChart(stats.weeks, stats.weekly_goal)),
+  // Collapsed by default; the summary row is the card's heading.
+  const fold = (title, sub, chart) => h('details', { class: 'card fold-card' },
+    h('summary', {}, h('h2', {}, title), h('span', { class: 'fold-arrow', 'aria-hidden': 'true' }, '▾')),
+    h('p', { class: 'muted small' }, sub), chart);
+  return h('div', { class: 'grid grid-2 fold-grid' },
+    fold('התקדמות בקצב הקריאה', 'מילים נכונות בדקה (מתוך בדיקות קצב)', lineChart(stats.wcpm_series, stats.wcpm_goal)),
+    fold('דקות קריאה בשבוע', '8 השבועות האחרונים', barChart(stats.weeks, stats.weekly_goal)),
   );
 }
 

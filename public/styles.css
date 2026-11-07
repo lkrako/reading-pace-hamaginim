@@ -472,3 +472,13 @@ body.family .topbar { position: static; }
   .nav-items .who { padding: .2rem .3rem .4rem; border-bottom: 1px solid var(--line); margin: 0 0 .2rem; }
   .nav-items .btn, .nav-items button { width: 100%; text-align: start; padding: .75rem .9rem; font-size: 1.05rem; }
 }
+
+/* Collapsible chart cards (staff student page) */
+.fold-grid { align-items: start; }
+.fold-card > summary { list-style: none; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+.fold-card > summary::-webkit-details-marker { display: none; }
+.fold-card > summary h2 { margin: 0; }
+.fold-card > summary:focus-visible { outline: 2px solid var(--brand-dark); outline-offset: 4px; border-radius: 6px; }
+.fold-arrow { color: var(--brand-dark); font-size: 1.1rem; transition: transform .2s; }
+.fold-card[open] > summary .fold-arrow { transform: rotate(180deg); }
+.fold-card[open] > summary { margin-bottom: .6rem; }
