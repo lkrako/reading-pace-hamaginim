@@ -482,3 +482,5 @@ body.family .topbar { position: static; }
 .fold-arrow { color: var(--brand-dark); font-size: 1.1rem; transition: transform .2s; }
 .fold-card[open] > summary .fold-arrow { transform: rotate(180deg); }
 .fold-card[open] > summary { margin-bottom: .6rem; }
+
+.log-toggle { display: block; margin: .6rem auto 0; font-weight: 600; }

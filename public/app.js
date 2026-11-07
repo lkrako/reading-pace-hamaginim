@@ -200,9 +200,10 @@ function chartsSection(stats) {
   );
 }
 
-function readingsTable(readings, { canEdit, onEdit, onDelete, showWho }) {
+/** opts.preview: show only the newest N rows, with a button to expand the rest (readings arrive newest first). */
+function readingsTable(readings, { canEdit, onEdit, onDelete, showWho, preview }) {
   if (!readings.length) return h('p', { class: 'empty' }, 'עדיין אין רישומי קריאה. זה הזמן להתחיל! 📚');
-  return h('div', { class: 'table-wrap' }, h('table', {},
+  const table = h('div', { class: 'table-wrap' }, h('table', {},
     h('thead', {}, h('tr', {},
       h('th', {}, 'תאריך'), h('th', {}, 'למי הקריא/ה'), h('th', {}, 'דקות'), h('th', {}, 'ספר / טקסט'),
       h('th', {}, 'קצב'), h('th', { class: 'hide-sm' }, 'שטף'), h('th', { class: 'hide-sm' }, 'הבנה'),
@@ -227,6 +228,18 @@ function readingsTable(readings, { canEdit, onEdit, onDelete, showWho }) {
         h('button', { class: 'link danger', onclick: () => onDelete(r) }, 'מחיקה')) : null),
     ))),
   ));
+  if (!preview || readings.length <= preview) return table;
+  const extra = [...table.querySelectorAll('tbody tr')].slice(preview);
+  let expanded = false;
+  const toggle = h('button', { class: 'link log-toggle', 'aria-expanded': 'false' });
+  const sync = () => {
+    for (const tr of extra) tr.hidden = !expanded;
+    toggle.textContent = expanded ? 'הצגת פחות ▴' : `הצגת כל הקריאות (${readings.length}) ▾`;
+    toggle.setAttribute('aria-expanded', String(expanded));
+  };
+  toggle.addEventListener('click', () => { expanded = !expanded; sync(); });
+  sync();
+  return [table, toggle];
 }
 
 /**
@@ -1264,6 +1277,7 @@ async function studentView(id) {
         h('span', { class: 'muted small' }, Object.entries(stats.listeners).map(([k, n]) => `${listenerLabel(k)}: ${n}`).join(' · '))),
       readingsTable(readings, {
         showWho: true,
+        preview: 2,
         canEdit: () => true,
         onEdit: (r) => readingForm({
           title: 'עריכת רישום', initial: r,
