@@ -8,6 +8,7 @@ export const STAFF_LISTENERS = {
   language_coord: 'רכזת שפה',
   pedagogy_coord: 'רכזת פדגוגית',
   aide: 'סייעת',
+  nora_teacher: 'המורה נורה',
   staff_other: 'אחר מצוות בית הספר',
 };
 
