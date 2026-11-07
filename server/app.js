@@ -10,7 +10,7 @@ const COOKIE = 'rc_session';
 const OAUTH_COOKIE = 'rc_oauth';
 export const DEFAULT_OWNER_EMAIL = 'lkrako@gmail.com';
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-export const LISTENER_TYPES = ['parent', 'teacher', 'sibling', 'grandparent', 'friend', 'self', 'other'];
+import { isStaffListener, isFamilyListener } from '../public/scales.js';
 const TOKEN_RE = /^[A-Za-z0-9_-]{32}$/;
 
 class HttpError extends Error {
@@ -80,11 +80,19 @@ function int(v, { min = 0, max = 100000, name = 'ערך' } = {}) {
 }
 const isDate = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(s));
 
-function validateReading(b) {
+/**
+ * @param b  request body
+ * @param opts.allowStaff  staff listeners allowed (false on the parent link – family only)
+ * @param opts.currentType  when editing, an older (legacy) listener type may be kept as-is
+ */
+function validateReading(b, { allowStaff, currentType } = {}) {
   const read_on = str(b.read_on, 10);
   if (!read_on || !isDate(read_on)) throw new HttpError(400, 'תאריך לא תקין');
   const listener_type = str(b.listener_type, 20);
-  if (!LISTENER_TYPES.includes(listener_type)) throw new HttpError(400, 'יש לבחור למי הקריא/ה');
+  const school = isStaffListener(listener_type);
+  if (!(isFamilyListener(listener_type) || (allowStaff && (school || listener_type === currentType)))) {
+    throw new HttpError(400, 'יש לבחור למי הקריא/ה');
+  }
   const minutes = int(b.minutes, { min: 1, max: 600, name: 'מספר דקות' });
   if (minutes === null) throw new HttpError(400, 'יש להזין מספר דקות');
   const r = {
@@ -95,11 +103,15 @@ function validateReading(b) {
     timed_words: int(b.timed_words, { min: 1, max: 2000, name: 'מספר מילים' }),
     timed_seconds: int(b.timed_seconds, { min: 10, max: 600, name: 'זמן הבדיקה' }),
     errors: int(b.errors, { max: 2000, name: 'מספר שגיאות' }),
-    fluency: int(b.fluency, { min: 1, max: 4, name: 'שטף' }),
-    comprehension: int(b.comprehension, { min: 1, max: 4, name: 'הבנה' }),
-    enjoyment: int(b.enjoyment, { min: 1, max: 3, name: 'הנאה' }),
+    fluency: int(b.fluency, { min: 1, max: 6, name: 'שטף' }),
+    comprehension: int(b.comprehension, { min: 1, max: 6, name: 'הבנה' }),
+    enjoyment: int(b.enjoyment, { min: 1, max: 5, name: 'איך היה' }),
     notes: str(b.notes, 1000),
   };
+  // Pace check, fluency and comprehension are assessed by school staff only.
+  if (!school && listener_type !== currentType) {
+    r.timed_words = r.timed_seconds = r.errors = r.fluency = r.comprehension = null;
+  }
   if (r.timed_words !== null && r.timed_seconds === null) r.timed_seconds = 60;
   if (r.timed_words === null) { r.timed_seconds = null; r.errors = null; }
   if (r.errors !== null && r.errors > r.timed_words) throw new HttpError(400, 'מספר השגיאות גדול ממספר המילים');
@@ -117,12 +129,13 @@ function validateStudent(b) {
     wcpm_goal: int(b.wcpm_goal, { max: 400, name: 'יעד קצב' }),
     weekly_minutes_goal: int(b.weekly_minutes_goal, { max: 3000, name: 'יעד דקות שבועי' }) ?? 60,
     notes: str(b.notes, 2000),
+    gender: ['m', 'f'].includes(b.gender) ? b.gender : null,
   };
 }
 
 const READING_COLS = ['read_on', 'listener_type', 'listener_name', 'minutes', 'book_title', 'pages',
   'timed_words', 'timed_seconds', 'errors', 'fluency', 'comprehension', 'enjoyment', 'notes'];
-const STUDENT_PUBLIC_COLS = 'id, first_name, last_name, grade, class_name, wcpm_goal, weekly_minutes_goal, active';
+const STUDENT_PUBLIC_COLS = 'id, first_name, last_name, gender, grade, class_name, wcpm_goal, weekly_minutes_goal, active';
 
 // ---------- app ----------
 
@@ -178,13 +191,17 @@ export function createApp(dbOrPromise, {
     delete s.access_token;
     if (forParent) {
       delete s.notes; // staff-only
-      for (const r of readings) { delete r.created_by_name; delete r.created_by; }
+      for (const r of readings) {
+        delete r.created_by_name; delete r.created_by;
+        // Professional assessments stay with the staff; families see the pace result only.
+        if (r.source === 'staff') { delete r.notes; delete r.fluency; delete r.comprehension; }
+      }
     }
     return { student: s, readings, stats: computeStats(readings, student) };
   }
 
   async function addReading(db, studentId, body, source, userId) {
-    const r = validateReading(body);
+    const r = validateReading(body, { allowStaff: source === 'staff' });
     const row = await db.one(`
       INSERT INTO readings (student_id, source, created_by, ${READING_COLS.join(', ')})
       VALUES ($1, $2, $3, ${READING_COLS.map((_, i) => `$${i + 4}`).join(', ')}) RETURNING *`,
@@ -274,9 +291,9 @@ export function createApp(dbOrPromise, {
   route('POST', '/api/students', async ({ db, body }) => {
     const s = validateStudent(body);
     const row = await db.one(`
-      INSERT INTO students (first_name, last_name, grade, class_name, wcpm_goal, weekly_minutes_goal, notes, access_token)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
-    [s.first_name, s.last_name, s.grade, s.class_name, s.wcpm_goal, s.weekly_minutes_goal, s.notes, generateAccessToken()]);
+      INSERT INTO students (first_name, last_name, grade, class_name, wcpm_goal, weekly_minutes_goal, notes, gender, access_token)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
+    [s.first_name, s.last_name, s.grade, s.class_name, s.wcpm_goal, s.weekly_minutes_goal, s.notes, s.gender, generateAccessToken()]);
     return { id: row.id };
   });
 
@@ -300,8 +317,8 @@ export function createApp(dbOrPromise, {
     const s = validateStudent(body);
     const active = body.active === undefined ? cur.active : !!body.active;
     await db.query(`UPDATE students SET first_name=$1, last_name=$2, grade=$3, class_name=$4, wcpm_goal=$5,
-      weekly_minutes_goal=$6, notes=$7, active=$8 WHERE id=$9`,
-    [s.first_name, s.last_name, s.grade, s.class_name, s.wcpm_goal, s.weekly_minutes_goal, s.notes, active, cur.id]);
+      weekly_minutes_goal=$6, notes=$7, active=$8, gender=$9 WHERE id=$10`,
+    [s.first_name, s.last_name, s.grade, s.class_name, s.wcpm_goal, s.weekly_minutes_goal, s.notes, active, s.gender, cur.id]);
     return { ok: true };
   });
 
@@ -321,7 +338,7 @@ export function createApp(dbOrPromise, {
 
   route('PUT', '/api/readings/(\\d+)', async ({ db, params, body }) => {
     const cur = await loadReading(db, params[0]);
-    const r = validateReading(body);
+    const r = validateReading(body, { allowStaff: true, currentType: cur.listener_type });
     const row = await db.one(
       `UPDATE readings SET ${READING_COLS.map((c, i) => `${c} = $${i + 1}`).join(', ')}
        WHERE id = $${READING_COLS.length + 1} RETURNING *`,

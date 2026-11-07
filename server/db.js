@@ -1,7 +1,7 @@
 // Database access. Production (Vercel): Neon Postgres via DATABASE_URL.
 // Local development & tests: PGlite (Postgres compiled to WASM, runs in-process, no install).
 
-const SCHEMA = [
+export const SCHEMA_FOR_TESTS = [
   // Staff sign in with Google; access is granted by email address.
   `CREATE TABLE IF NOT EXISTS users (
     id            INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -62,6 +62,23 @@ const SCHEMA = [
     created_at     TIMESTAMPTZ NOT NULL DEFAULT now()
   )`,
   `CREATE INDEX IF NOT EXISTS readings_student_idx ON readings (student_id, read_on)`,
+
+  `ALTER TABLE students ADD COLUMN IF NOT EXISTS gender TEXT CHECK (gender IN ('m','f'))`,
+
+  `CREATE TABLE IF NOT EXISTS migrations (name TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())`,
+
+  // v2: finer rating scales (fluency/comprehension 1-4 → 1-6, "how was it" 1-3 → 1-5) and split listener types.
+  // One statement: the UPDATE only runs if this instance is the one that inserted the migration marker,
+  // so concurrent cold starts can never apply it twice.
+  `WITH m AS (
+     INSERT INTO migrations (name) VALUES ('v2_scales') ON CONFLICT DO NOTHING RETURNING 1
+   )
+   UPDATE readings SET
+     fluency       = (ARRAY[2,3,5,6])[fluency],
+     comprehension = (ARRAY[3,4,5,6])[comprehension],
+     enjoyment     = (ARRAY[2,4,5])[enjoyment],
+     listener_type = CASE listener_type WHEN 'teacher' THEN 'homeroom' ELSE listener_type END
+   WHERE EXISTS (SELECT 1 FROM m)`,
 ];
 
 /**
@@ -82,6 +99,6 @@ export async function createDb(url, { dataDir } = {}) {
     query = async (text, params = []) => (await pg.query(text, params)).rows;
     close = () => pg.close();
   }
-  for (const stmt of SCHEMA) await query(stmt);
+  for (const stmt of SCHEMA_FOR_TESTS) await query(stmt);
   return { query, one: async (t, p) => (await query(t, p))[0] ?? null, close };
 }

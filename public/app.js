@@ -6,13 +6,13 @@ const $nav = document.getElementById('nav');
 const $modal = document.getElementById('modal');
 const $modalBody = document.getElementById('modal-body');
 
-const LISTENERS = {
-  parent: 'הורה', teacher: 'מורה / צוות', sibling: 'אח/אחות', grandparent: 'סבא/סבתא',
-  friend: 'חבר/ה', self: 'לעצמו/ה', other: 'אחר',
-};
-const FLUENCY = ['', 'מתקשה', 'מתפתח', 'שוטף', 'שוטף ומוטעם'];
-const COMPREHENSION = ['', 'חלקית', 'בסיסית', 'טובה', 'מלאה'];
-const ENJOYMENT = ['', '😕', '🙂', '😄'];
+import {
+  STAFF_LISTENERS, FAMILY_LISTENERS, LEGACY_LISTENERS, isStaffListener, isFamilyListener, listenerLabel,
+  FLUENCY, COMPREHENSION, ENJOYMENT,
+} from '/scales.js';
+
+/** Gendered Hebrew: g(student, 'קרא', 'קראה') → by the student's gender, or 'קרא/ה' when unknown. */
+const g = (st, m, f, both = `${m}/${f}`) => (st?.gender === 'f' ? f : st?.gender === 'm' ? m : both);
 
 // ---------- utils ----------
 
@@ -36,7 +36,7 @@ const SVGNS = 'http://www.w3.org/2000/svg';
 function s(tag, attrs = {}, ...children) {
   const el = document.createElementNS(SVGNS, tag);
   for (const [k, v] of Object.entries(attrs)) if (v !== undefined && v !== null) el.setAttribute(k, v);
-  for (const c of children.flat()) if (c != null) el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  for (const c of children.flat(Infinity)) if (c != null && c !== false) el.append(c instanceof Node ? c : document.createTextNode(String(c)));
   return el;
 }
 
@@ -73,7 +73,8 @@ const closeModal = () => $modal.close();
 $modal.addEventListener('click', (e) => { if (e.target === $modal) closeModal(); });
 
 const pad = (n) => String(n).padStart(2, '0');
-const todayIso = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
+const isoOffset = (days) => { const d = new Date(); d.setDate(d.getDate() + days); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
+const todayIso = () => isoOffset(0);
 const fmtDate = (iso) => { if (!iso) return '—'; const [y, m, d] = iso.split('-'); return `${+d}.${+m}.${y}`; };
 const shortDate = (iso) => { const [, m, d] = iso.split('-'); return `${+d}.${+m}`; };
 function daysAgo(iso) {
@@ -206,15 +207,15 @@ function readingsTable(readings, { canEdit, onEdit, onDelete, showWho }) {
       h('th', {}, 'הנאה'), h('th', { class: 'hide-sm' }, 'הערות'), showWho ? h('th', { class: 'hide-sm' }, 'נרשם ע״י') : null, h('th', {}))),
     h('tbody', {}, readings.map((r) => h('tr', {},
       h('td', {}, fmtDate(r.read_on)),
-      h('td', {}, LISTENERS[r.listener_type] || r.listener_type, r.listener_name ? h('div', { class: 'muted small' }, r.listener_name) : null),
+      h('td', {}, listenerLabel(r.listener_type), r.listener_name ? h('div', { class: 'muted small' }, r.listener_name) : null),
       h('td', {}, r.minutes),
       h('td', {}, r.book_title || '—', r.pages ? h('div', { class: 'muted small' }, `${r.pages} עמ׳`) : null),
       h('td', {}, r.wcpm != null
         ? [h('strong', {}, r.wcpm), h('div', { class: 'muted small' }, `${r.timed_words} מילים · ${r.errors ?? 0} שגיאות`)]
         : '—'),
-      h('td', { class: 'hide-sm' }, FLUENCY[r.fluency] || '—'),
-      h('td', { class: 'hide-sm' }, COMPREHENSION[r.comprehension] || '—'),
-      h('td', {}, ENJOYMENT[r.enjoyment] || '—'),
+      h('td', { class: 'hide-sm' }, FLUENCY[r.fluency]?.short || '—'),
+      h('td', { class: 'hide-sm' }, COMPREHENSION[r.comprehension]?.short || '—'),
+      h('td', {}, ENJOYMENT[r.enjoyment]?.icon || '—'),
       h('td', { class: 'hide-sm' }, r.notes || ''),
       showWho ? h('td', { class: 'hide-sm' },
         h('span', { class: `badge ${r.source}` }, r.source === 'parent' ? 'הורה' : (r.created_by_name || 'צוות'))) : null,
@@ -225,54 +226,103 @@ function readingsTable(readings, { canEdit, onEdit, onDelete, showWho }) {
   ));
 }
 
-function chips(name, labels, value) {
+/**
+ * Generic single-choice picker made of buttons. Returns an element with a hidden <input name>.
+ * opts.toggle: clicking the selected option clears it. opts.onChange(value).
+ */
+function picker(name, options, value, { cls = 'chips', toggle = false, onChange } = {}) {
   const input = h('input', { type: 'hidden', name, value: value ?? '' });
-  const wrap = h('div', { class: 'chips', role: 'group' });
-  labels.forEach((label, i) => {
-    if (!i) return;
-    const b = h('button', { type: 'button', class: String(value) === String(i) ? 'on' : '', 'aria-pressed': String(String(value) === String(i)) }, label);
+  const wrap = h('div', { class: cls, role: 'radiogroup' });
+  const sync = () => {
+    for (const b of wrap.children) {
+      const on = b.dataset.v === input.value;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-checked', String(on));
+    }
+  };
+  for (const o of options) {
+    const b = h('button', { type: 'button', role: 'radio', 'data-v': String(o.value), title: o.title }, o.content);
     b.addEventListener('click', () => {
-      const on = input.value !== String(i);
-      input.value = on ? String(i) : '';
-      for (const x of wrap.querySelectorAll('button')) { x.classList.remove('on'); x.setAttribute('aria-pressed', 'false'); }
-      if (on) { b.classList.add('on'); b.setAttribute('aria-pressed', 'true'); }
+      input.value = toggle && input.value === String(o.value) ? '' : String(o.value);
+      sync();
+      onChange?.(input.value);
     });
     wrap.append(b);
-  });
-  return [input, wrap];
+  }
+  sync();
+  const el = h('div', { class: 'picker' }, input, wrap);
+  el.set = (v) => { input.value = v ?? ''; sync(); };
+  return el;
 }
 
-/** Reading entry form, shown in a modal. Resolves via onSave(data). */
-function readingForm({ initial = {}, title, defaultListener, onSave }) {
+/** Graded scale (fluency / comprehension): numbered steps + the full description of the chosen level. */
+function scalePicker(name, levels, value) {
+  const desc = h('div', { class: 'scale-desc' });
+  const show = (v) => { desc.textContent = levels[+v]?.text || 'בחרו דרגה (לחיצה נוספת מבטלת)'; };
+  const p = picker(name, levels.slice(1).map((lv, i) => ({
+    value: i + 1, title: lv.text, content: [h('span', { class: 'n' }, i + 1), h('span', { class: 'l' }, lv.short)],
+  })), value, { cls: 'scale', toggle: true, onChange: show });
+  show(value);
+  p.append(desc);
+  return p;
+}
+
+function emojiPicker(name, value, { big = false } = {}) {
+  return picker(name, ENJOYMENT.slice(1).map((e, i) => ({
+    value: i + 1, content: [h('span', { class: 'e' }, e.icon), h('span', { class: 'l' }, e.short)],
+  })), value, { cls: `emoji-pick${big ? ' big' : ''}`, toggle: true });
+}
+
+/** Staff reading form: school staff (full assessment) or family member (minutes + how it was). */
+function readingForm({ initial = {}, title, onSave }) {
   const err = errorBox();
   const v = (k, d = '') => initial[k] ?? d;
-  const wcpmOut = h('strong', {}, '—');
-  const form = h('form', { class: 'grid' },
-    h('h2', {}, title),
-    h('div', { class: 'form-grid' },
-      h('label', {}, 'תאריך', h('input', { type: 'date', name: 'read_on', required: true, value: v('read_on', todayIso()), max: todayIso() })),
-      h('label', {}, 'למי הקריא/ה', h('select', { name: 'listener_type', required: true },
-        Object.entries(LISTENERS).map(([k, label]) => h('option', { value: k, selected: k === v('listener_type', defaultListener) }, label)))),
-      h('label', {}, 'שם המאזין/ה (לא חובה)', h('input', { name: 'listener_name', maxLength: 80, value: v('listener_name'), placeholder: 'לדוגמה: אמא, סבתא רחל' })),
-      h('label', {}, 'כמה דקות', h('input', { type: 'number', name: 'minutes', min: 1, max: 600, required: true, inputMode: 'numeric', value: v('minutes') })),
-      h('label', {}, 'ספר / טקסט', h('input', { name: 'book_title', maxLength: 150, value: v('book_title') })),
-      h('label', {}, 'מספר עמודים', h('input', { type: 'number', name: 'pages', min: 0, max: 2000, inputMode: 'numeric', value: v('pages') })),
-    ),
+  const initType = v('listener_type', 'homeroom');
+  let group = isStaffListener(initType) ? 'school' : 'family';
+
+  const familyOptions = Object.entries(FAMILY_LISTENERS).map(([k, o]) => [k, `${o.icon} ${o.label}`]);
+  if (LEGACY_LISTENERS[initType]) familyOptions.push([initType, `${LEGACY_LISTENERS[initType]} (רישום ישן)`]);
+  const select = h('select', { name: 'listener_type', required: true, 'aria-label': 'תפקיד' });
+  const fillSelect = () => {
+    const opts = group === 'school' ? Object.entries(STAFF_LISTENERS) : familyOptions;
+    select.replaceChildren(...opts.map(([k, label]) => h('option', { value: k, selected: k === initType }, label)));
+  };
+  fillSelect();
+
+  const wcpmOut = h('strong', { class: 'wcpm-out' }, '—');
+  const schoolOnly = h('div', { class: 'grid' },
     h('fieldset', {},
       h('legend', {}, '⏱️ בדיקת קצב (לא חובה)'),
-      h('p', { class: 'muted small' }, 'מפעילים טיימר לדקה אחת, הילד/ה קורא/ת בקול, וסופרים כמה מילים נקראו וכמה שגיאות היו.'),
+      h('p', { class: 'muted small' }, 'מפעילים טיימר לדקה, התלמיד/ה קורא/ת בקול, וסופרים מילים ושגיאות.'),
       h('div', { class: 'form-grid' },
         h('label', {}, 'מילים שנקראו', h('input', { type: 'number', name: 'timed_words', min: 1, max: 2000, inputMode: 'numeric', value: v('timed_words') })),
         h('label', {}, 'זמן הבדיקה (שניות)', h('input', { type: 'number', name: 'timed_seconds', min: 10, max: 600, inputMode: 'numeric', value: v('timed_seconds', 60) })),
         h('label', {}, 'מספר שגיאות', h('input', { type: 'number', name: 'errors', min: 0, max: 2000, inputMode: 'numeric', value: v('errors') })),
-        h('div', {}, h('div', { class: 'muted small' }, 'קצב (מילים נכונות בדקה)'), h('div', { class: 'stat-inline' }, wcpmOut)),
-      )),
+        h('div', {}, h('div', { class: 'muted small' }, 'קצב (מילים נכונות בדקה)'), wcpmOut))),
+    h('div', {}, h('div', { class: 'field-title' }, 'שטף והבעה'), scalePicker('fluency', FLUENCY, initial.fluency)),
+    h('div', {}, h('div', { class: 'field-title' }, 'הבנת הנקרא'), scalePicker('comprehension', COMPREHENSION, initial.comprehension)),
+  );
+  schoolOnly.hidden = group !== 'school';
+
+  const groupPicker = picker('_group', [
+    { value: 'school', content: '🏫 צוות בית הספר' },
+    { value: 'family', content: '👨‍👩‍👧 בני משפחה' },
+  ], group, { cls: 'segmented', onChange: (gv) => { group = gv; fillSelect(); schoolOnly.hidden = gv !== 'school'; } });
+
+  const form = h('form', { class: 'grid' },
+    h('h2', {}, title),
+    h('div', {}, h('div', { class: 'field-title' }, 'מי הקשיב/ה לקריאה?'), groupPicker),
     h('div', { class: 'form-grid' },
-      h('div', {}, h('div', { class: 'small' }, 'שטף והבעה'), chips('fluency', FLUENCY, initial.fluency)),
-      h('div', {}, h('div', { class: 'small' }, 'הבנת הנקרא'), chips('comprehension', COMPREHENSION, initial.comprehension)),
-      h('div', {}, h('div', { class: 'small' }, 'איך היה?'), chips('enjoyment', ENJOYMENT, initial.enjoyment)),
-      h('label', { class: 'wide' }, 'הערות', h('textarea', { name: 'notes', maxLength: 1000 }, v('notes'))),
+      h('label', {}, 'תפקיד / קרבה', select),
+      h('label', {}, 'שם (לא חובה)', h('input', { name: 'listener_name', maxLength: 80, value: v('listener_name'), placeholder: 'לדוגמה: רותי, סבתא רחל' })),
+      h('label', {}, 'תאריך', h('input', { type: 'date', name: 'read_on', required: true, value: v('read_on', todayIso()), max: todayIso() })),
+      h('label', {}, 'כמה דקות', h('input', { type: 'number', name: 'minutes', min: 1, max: 600, required: true, inputMode: 'numeric', value: v('minutes') })),
+      h('label', {}, 'ספר / טקסט', h('input', { name: 'book_title', maxLength: 150, value: v('book_title') })),
+      h('label', {}, 'מספר עמודים', h('input', { type: 'number', name: 'pages', min: 0, max: 2000, inputMode: 'numeric', value: v('pages') })),
     ),
+    schoolOnly,
+    h('div', {}, h('div', { class: 'field-title' }, 'איך היה?'), emojiPicker('enjoyment', initial.enjoyment)),
+    h('label', {}, 'הערות', h('textarea', { name: 'notes', maxLength: 1000 }, v('notes'))),
     err,
     h('div', { class: 'row' },
       h('button', { class: 'primary', type: 'submit' }, 'שמירה'),
@@ -295,6 +345,55 @@ function readingForm({ initial = {}, title, defaultListener, onSave }) {
   openModal(form);
 }
 
+/** Family reading form (parent link): big, simple, step by step. */
+function familyReadingForm({ st, onSave }) {
+  const err = errorBox();
+  const name = st.first_name;
+  const dateInput = h('input', { type: 'date', name: 'read_on', value: todayIso(), max: todayIso(), hidden: true, 'aria-label': 'תאריך' });
+  const when = picker('_when', [
+    { value: 'today', content: 'היום' }, { value: 'yesterday', content: 'אתמול' }, { value: 'other', content: '📅 תאריך אחר' },
+  ], 'today', { cls: 'chips big', onChange: (w) => {
+    if (w === 'today') dateInput.value = todayIso();
+    if (w === 'yesterday') dateInput.value = isoOffset(-1);
+    dateInput.hidden = w !== 'other';
+  } });
+  const who = picker('listener_type', Object.entries(FAMILY_LISTENERS).map(([k, o]) => ({
+    value: k, content: [h('span', { class: 'e' }, o.icon), h('span', { class: 'l' }, o.label)],
+  })), '', { cls: 'who-cards' });
+  const minutesInput = h('input', { type: 'number', name: 'minutes', min: 1, max: 600, inputMode: 'numeric', placeholder: 'או מספר אחר', class: 'minutes-input', 'aria-label': 'מספר דקות' });
+  const quick = picker('_m', [5, 10, 15, 20, 30].map((m) => ({ value: m, content: `${m} דק׳` })), '', {
+    cls: 'chips big', onChange: (m) => { minutesInput.value = m; },
+  });
+  minutesInput.addEventListener('input', () => quick.set(minutesInput.value));
+  const step = (title, ...content) => h('div', { class: 'step' }, h('div', { class: 'step-title' }, title), ...content);
+
+  const form = h('form', { class: 'family-form' },
+    h('h2', {}, `📖 רישום קריאה של ${name}`),
+    step('מתי?', when, dateInput),
+    step(`למי ${name} ${g(st, 'הקריא', 'הקריאה', 'הקריא/ה')}?`, who,
+      h('input', { name: 'listener_name', maxLength: 80, placeholder: 'מי בדיוק? (לא חובה) – למשל: אמא, סבתא רחל' })),
+    step('כמה דקות?', quick, minutesInput),
+    step('איך היה?', emojiPicker('enjoyment', null, { big: true })),
+    step('מה קראתם? (לא חובה)', h('input', { name: 'book_title', maxLength: 150, placeholder: 'שם הספר או הסיפור' })),
+    step('רוצים להוסיף משהו? (לא חובה)', h('textarea', { name: 'notes', maxLength: 1000, rows: 2 })),
+    err,
+    h('div', { class: 'row' },
+      h('button', { class: 'primary big', type: 'submit' }, 'שמירה ⭐'),
+      h('button', { type: 'button', onclick: closeModal }, 'ביטול')),
+  );
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const d = formData(form);
+    if (!d.listener_type) return showError(err, { message: `נא לבחור למי ${name} ${g(st, 'הקריא', 'הקריאה', 'הקריא/ה')}` });
+    if (!(+d.minutes > 0)) return showError(err, { message: 'נא לבחור כמה דקות' });
+    const btn = form.querySelector('button[type=submit]');
+    btn.disabled = true;
+    try { await onSave(d); }
+    catch (ex) { showError(err, ex); btn.disabled = false; }
+  });
+  openModal(form);
+}
+
 function confirmDialog(message, okLabel = 'אישור') {
   return new Promise((resolve) => {
     const done = (v) => { $modal.removeEventListener('close', onClose); closeModal(); resolve(v); };
@@ -308,17 +407,181 @@ function confirmDialog(message, okLabel = 'אישור') {
 
 // ---------- parent (family) view: /p/<token> ----------
 
+const WEEKDAY_LETTERS = ['א׳', 'ב׳', 'ג׳', 'ד׳', 'ה׳', 'ו׳', 'ש׳'];
+const WEEKDAY_NAMES = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'];
+
+function friendlyDate(iso) {
+  const n = daysAgo(iso);
+  if (n === 0) return 'היום';
+  if (n === 1) return 'אתמול';
+  const [y, m, d] = iso.split('-').map(Number);
+  return `יום ${WEEKDAY_NAMES[new Date(y, m - 1, d).getDay()]} ${d}.${m}`;
+}
+
 function encouragement(st, stats) {
   const name = st.first_name;
-  if (!stats.total_sessions) return `ברוכים הבאים! כאן נרשום כל פעם ש${name} קורא/ת בקול 📖`;
-  if (stats.weekly_goal && stats.week_minutes >= stats.weekly_goal) return `כל הכבוד! ${name} השיג/ה את יעד הקריאה השבועי 🎉`;
-  if (stats.streak >= 3) return `${stats.streak} ימים ברצף! ממשיכים כך 💪`;
-  if (stats.wcpm_change > 0) return `הקצב עלה ב-${stats.wcpm_change} מילים בדקה מאז ההתחלה ⭐`;
+  const left = stats.weekly_goal ? stats.weekly_goal - stats.week_minutes : null;
+  if (!stats.total_sessions) return `ברוכים הבאים! כאן רושמים כל פעם ש${name} ${g(st, 'קורא', 'קוראת')} בקול, ורואים איך ${g(st, 'הוא מתקדם', 'היא מתקדמת', 'הוא/היא מתקדמ/ת')} 📖`;
+  if (left !== null && left <= 0) return `יש! ${name} ${g(st, 'עמד', 'עמדה')} ביעד הקריאה של השבוע 🏆`;
+  if (stats.streak >= 3) return `${stats.streak} ימים ברצף! ${name} ${g(st, 'קורא', 'קוראת')} כמו ${g(st, 'אלוף', 'אלופה')} 🔥`;
+  if (stats.wcpm_change > 0) return `${name} ${g(st, 'קורא', 'קוראת')} היום ${stats.wcpm_change} מילים בדקה יותר מאשר בהתחלה ⭐`;
+  if (left !== null && left > 0) return `עוד ${left} דקות קריאה ליעד של השבוע. ${g(st, 'הוא יכול', 'היא יכולה', 'אפשר')} 💪`;
   return `כל דקת קריאה עוזרת ל${name} להתקדם 🌱`;
 }
 
-async function familyView(token) {
+function progressRing(value, goal) {
+  const R = 50, C = 2 * Math.PI * R;
+  const pct = goal ? Math.min(1, value / goal) : 0;
+  return s('svg', { viewBox: '0 0 120 120', class: `ring${pct >= 1 ? ' done' : ''}`, role: 'img', 'aria-label': `${value} מתוך ${goal} דקות` },
+    s('circle', { class: 'ring-bg', cx: 60, cy: 60, r: R }),
+    s('circle', { class: 'ring-fg', cx: 60, cy: 60, r: R, 'stroke-dasharray': `${C * pct} ${C}`, transform: 'rotate(-90 60 60)' }),
+    s('text', { class: 'ring-value', x: 60, y: 60, 'text-anchor': 'middle' }, value),
+    s('text', { class: 'ring-label', x: 60, y: 80, 'text-anchor': 'middle' }, goal ? `מתוך ${goal} דק׳` : 'דקות'),
+  );
+}
+
+function weekCard(st, stats, readings) {
+  const weekStart = stats.weeks.at(-1).week_start;
+  const [y, m, d] = weekStart.split('-').map(Number);
+  const readDays = new Set(readings.map((r) => r.read_on));
+  const today = todayIso();
+  const days = WEEKDAY_LETTERS.map((letter, i) => {
+    const date = new Date(y, m - 1, d + i);
+    const iso = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+    const read = readDays.has(iso);
+    return h('div', { class: `day${read ? ' read' : ''}${iso === today ? ' today' : ''}${iso > today ? ' future' : ''}` },
+      h('div', { class: 'star' }, read ? '⭐' : iso > today ? '' : '·'),
+      h('div', { class: 'letter' }, letter));
+  });
+  const goal = stats.weekly_goal;
+  const left = goal ? goal - stats.week_minutes : null;
+  return h('section', { class: 'fam-card week' },
+    h('h2', {}, 'השבוע שלנו'),
+    h('div', { class: 'week-body' },
+      progressRing(stats.week_minutes, goal),
+      h('div', { class: 'week-side' },
+        h('div', { class: 'days' }, days),
+        h('p', { class: 'week-msg' }, left === null ? `${stats.week_minutes} דקות קריאה השבוע`
+          : left <= 0 ? `🏆 ${g(st, 'עמד', 'עמדה', 'עמד/ה')} ביעד השבועי!` : `עוד ${left} דקות ליעד השבועי`))));
+}
+
+function funFacts(st, stats, readings) {
+  const joys = readings.map((r) => r.enjoyment).filter(Boolean);
+  const avgJoy = joys.length ? Math.round(joys.reduce((a, b) => a + b, 0) / joys.length) : null;
+  const tile = (icon, value, label) => h('div', { class: 'fact' }, h('div', { class: 'fact-icon' }, icon), h('div', { class: 'fact-value' }, value), h('div', { class: 'fact-label' }, label));
+  return h('div', { class: 'facts' },
+    stats.streak > 0 || !readings.length ? tile('🔥', stats.streak, 'ימים ברצף') : tile('🔥', maxStreak(readings), 'השיא: ימים ברצף'),
+    tile('📚', stats.total_sessions, 'פעמים קראנו'),
+    tile('⏱️', stats.total_minutes, 'דקות קריאה'),
+    tile(avgJoy ? ENJOYMENT[avgJoy].icon : '🙂', avgJoy ? ENJOYMENT[avgJoy].short : '—', 'בדרך כלל'));
+}
+
+function paceJourney(st, stats) {
+  const series = stats.wcpm_series;
+  const card = h('section', { class: 'fam-card' }, h('h2', {}, '🚀 המסע לקריאה שוטפת'));
+  if (!series.length) {
+    card.append(h('p', { class: 'muted' }, `בבית הספר בודקים מדי פעם כמה מילים בדקה ${st.first_name} ${g(st, 'קורא', 'קוראת')}. התוצאות יופיעו כאן.`));
+    return card;
+  }
+  const first = series[0].wcpm, now = series.at(-1).wcpm, goal = stats.wcpm_goal;
+  const max = Math.max(goal || 0, now, first) * 1.08;
+  const pos = (v) => `${Math.max(0, Math.min(100, (v / max) * 100))}%`;
+  const place = (el, v) => { el.style.setProperty('inset-inline-start', pos(v)); return el; };
+  const fill = h('div', { class: 'track-fill' });
+  fill.style.setProperty('width', pos(now));
+  const change = now - first;
+  card.append(...[
+    h('p', { class: 'journey-headline' }, series.length > 1 && change > 0
+      ? [`${g(st, 'הוא קורא', 'היא קוראת', 'קורא/ת')} עכשיו `, h('strong', {}, `${change} מילים בדקה יותר`), ' מאשר בהתחלה! 🎉']
+      : `קצב הקריאה עכשיו: ${now} מילים בדקה`),
+    h('div', { class: 'track' }, fill,
+      place(h('div', { class: 'marker start' }, h('span', { class: 'pin' }, '🚩'), h('span', { class: 'cap' }, `התחלה ${first}`)), first),
+      goal ? place(h('div', { class: 'marker goal' }, h('span', { class: 'pin' }, '🏁'), h('span', { class: 'cap' }, `יעד ${goal}`)), goal) : null,
+      place(h('div', { class: 'marker now' }, h('span', { class: 'pin' }, '🚀'), h('span', { class: 'cap' }, `עכשיו ${now}`)), now)),
+    goal && now < goal ? h('p', { class: 'muted small center' }, `עוד ${goal - now} מילים בדקה עד היעד`) : null,
+    goal && now >= goal ? h('p', { class: 'center big-win' }, `🏁 ${g(st, 'הגיע', 'הגיעה', 'הגיע/ה')} ליעד הקצב!`) : null,
+    series.length > 1 ? h('details', { class: 'chart-details' }, h('summary', {}, 'הגרף המלא'), lineChart(series, goal)) : null,
+  ].filter(Boolean));
+  return card;
+}
+
+function maxStreak(readings) {
+  const days = [...new Set(readings.map((r) => r.read_on))].sort();
+  let best = 0, run = 0, prev = null;
+  for (const iso of days) {
+    const [y, m, d] = iso.split('-').map(Number);
+    const t = new Date(y, m - 1, d).getTime();
+    run = prev !== null && Math.round((t - prev) / 86400000) === 1 ? run + 1 : 1;
+    best = Math.max(best, run); prev = t;
+  }
+  return best;
+}
+
+function stickers(st, stats, readings) {
+  const best = maxStreak(readings);
+  const familyTypes = new Set(readings.map((r) => r.listener_type).filter(isFamilyListener));
+  const metWeek = stats.weekly_goal && stats.weeks.some((w) => w.minutes >= stats.weekly_goal);
+  const change = stats.wcpm_series.length > 1 ? stats.wcpm_change : 0;
+  const count = (have, need, unit) => (have >= need ? null : `עוד ${need - have} ${unit}`);
+  const list = [
+    { icon: '🌱', name: 'צעד ראשון', got: stats.total_sessions >= 1, hint: 'רושמים קריאה ראשונה' },
+    { icon: '🔥', name: '3 ימים ברצף', got: best >= 3, hint: count(best, 3, 'ימים ברצף') },
+    { icon: '⚡', name: 'שבוע ברצף', got: best >= 7, hint: count(best, 7, 'ימים ברצף') },
+    { icon: '🎯', name: 'יעד שבועי', got: !!metWeek, hint: 'עומדים ביעד הדקות של שבוע' },
+    { icon: '⏱️', name: '100 דקות', got: stats.total_minutes >= 100, hint: count(stats.total_minutes, 100, 'דקות') },
+    { icon: '🏅', name: '25 פעמים', got: stats.total_sessions >= 25, hint: count(stats.total_sessions, 25, 'פעמים') },
+    { icon: '👨‍👩‍👧', name: 'כל המשפחה', got: familyTypes.size >= 3, hint: 'קוראים להורה, לסבא/סבתא ולדוד/דודה' },
+    { icon: '📚', name: '500 דקות', got: stats.total_minutes >= 500, hint: count(stats.total_minutes, 500, 'דקות') },
+    { icon: '🚀', name: '+10 בקצב', got: change >= 10, hint: 'שיפור של 10 מילים בדקה' },
+    { icon: '🏁', name: 'יעד הקצב', got: !!stats.wcpm_goal && stats.wcpm_latest >= stats.wcpm_goal, hint: 'מגיעים ליעד הקצב' },
+    { icon: '🏆', name: '1000 דקות', got: stats.total_minutes >= 1000, hint: count(stats.total_minutes, 1000, 'דקות') },
+  ];
+  const earned = list.filter((b) => b.got).length;
+  return h('section', { class: 'fam-card' },
+    h('div', { class: 'row spread' }, h('h2', {}, `🌟 המדבקות של ${st.first_name}`), h('span', { class: 'pill' }, `${earned} מתוך ${list.length}`)),
+    h('div', { class: 'stickers' }, list.map((b) => h('div', { class: `sticker${b.got ? ' got' : ''}`, title: b.got ? b.name : b.hint },
+      h('div', { class: 'sticker-icon' }, b.got ? b.icon : '🔒'),
+      h('div', { class: 'sticker-name' }, b.name),
+      b.got ? null : h('div', { class: 'sticker-hint' }, b.hint)))));
+}
+
+function readingItem(r, { onDelete }) {
+  const school = r.source === 'staff' || isStaffListener(r.listener_type);
+  const icon = school ? '🏫' : (FAMILY_LISTENERS[r.listener_type]?.icon || '📖');
+  const who = school ? `בבית הספר · ${listenerLabel(r.listener_type)}` : (r.listener_name || listenerLabel(r.listener_type));
+  return h('li', { class: `log-item${school ? ' school' : ''}` },
+    h('div', { class: 'log-icon' }, icon),
+    h('div', { class: 'log-main' },
+      h('div', { class: 'log-title' }, who),
+      h('div', { class: 'log-meta' }, [friendlyDate(r.read_on), `${r.minutes} דק׳`, r.book_title].filter(Boolean).join(' · ')),
+      r.wcpm != null ? h('div', { class: 'log-pace' }, `⏱️ בדיקת קצב: ${r.wcpm} מילים בדקה`) : null,
+      r.notes ? h('div', { class: 'log-note' }, `“${r.notes}”`) : null),
+    h('div', { class: 'log-side' },
+      r.enjoyment ? h('div', { class: 'log-joy', title: ENJOYMENT[r.enjoyment].short }, ENJOYMENT[r.enjoyment].icon) : null,
+      onDelete && r.source === 'parent' ? h('button', { class: 'link danger small', onclick: () => onDelete(r) }, 'מחיקה') : null));
+}
+
+function celebrate(st, stats) {
+  const left = stats.weekly_goal ? stats.weekly_goal - stats.week_minutes : null;
+  const msg = left !== null && left <= 0 ? `${g(st, 'עמדת', 'עמדת')} ביעד הקריאה של השבוע! 🏆`
+    : stats.streak >= 2 ? `${stats.streak} ימים ברצף, ממשיכים כך! 🔥`
+      : left !== null ? `עוד ${left} דקות ליעד השבועי` : 'עוד צעד בדרך לקריאה שוטפת';
+  const confetti = h('div', { class: 'confetti', 'aria-hidden': 'true' }, Array.from({ length: 28 }, (_, i) => {
+    const piece = h('i');
+    piece.style.setProperty('--x', `${(i * 37) % 100}%`);
+    piece.style.setProperty('--d', `${(i % 7) * 0.12}s`);
+    return piece;
+  }));
+  openModal(h('div', { class: 'celebrate' }, confetti,
+    h('div', { class: 'big-emoji' }, '🎉'),
+    h('h2', {}, `כל הכבוד ${st.first_name}!`),
+    h('p', {}, msg),
+    h('button', { class: 'primary big', onclick: closeModal }, 'יופי! 😊')));
+}
+
+async function familyView(token, { celebrateAfter = false } = {}) {
   $nav.replaceChildren();
+  document.body.classList.add('family');
   let data;
   try { data = await api('GET', `/api/family/${encodeURIComponent(token)}`); }
   catch (e) {
@@ -327,34 +590,39 @@ async function familyView(token) {
   }
   const { student: st, readings, stats } = data;
   document.title = `הכרטיס של ${st.first_name} – בקצב הקריאה`;
-  const reload = () => familyView(token);
-  const add = () => readingForm({
-    title: `רישום קריאה של ${st.first_name}`, defaultListener: 'parent',
-    onSave: async (d) => { await api('POST', `/api/family/${encodeURIComponent(token)}/readings`, d); toast('נשמר! כל הכבוד 👏'); reload(); },
+  const api$ = `/api/family/${encodeURIComponent(token)}`;
+  const add = () => familyReadingForm({
+    st, onSave: async (d) => { await api('POST', `${api$}/readings`, d); closeModal(); await familyView(token, { celebrateAfter: true }); },
   });
+  const onDelete = async (r) => {
+    if (!(await confirmDialog('למחוק את הרישום?', 'מחיקה'))) return;
+    try { await api('DELETE', `${api$}/readings/${r.id}`); toast('נמחק'); familyView(token); }
+    catch (e) { toast(e.message); }
+  };
+
+  const LOG_PREVIEW = 6;
+  const logList = h('ul', { class: 'log' }, readings.slice(0, LOG_PREVIEW).map((r) => readingItem(r, { onDelete })));
+  const showAll = readings.length > LOG_PREVIEW ? h('button', { class: 'link', onclick: () => {
+    logList.replaceChildren(...readings.map((r) => readingItem(r, { onDelete }))); showAll.remove();
+  } }, `הצגת כל ${readings.length} הרישומים`) : null;
+
   $app.replaceChildren(
-    h('section', { class: 'card hero' },
-      h('div', { class: 'row spread' },
-        h('div', {},
-          h('h1', {}, `כרטיס הקריאה של ${fullName(st)}`),
-          h('div', { class: 'muted' }, [st.class_name && `כיתה ${st.class_name}`].filter(Boolean).join(' · ')),
-          h('div', { class: 'encourage' }, encouragement(st, stats))),
-        h('button', { class: 'primary', onclick: add }, '+ רישום קריאה חדש'))),
-    statTiles(stats),
-    chartsSection(stats),
-    h('section', { class: 'card' },
-      h('div', { class: 'row spread' }, h('h2', {}, 'יומן קריאה'), h('button', { onclick: add }, '+ הוספה')),
-      readingsTable(readings, {
-        showWho: false,
-        canEdit: (r) => r.source === 'parent',
-        onDelete: async (r) => {
-          if (!(await confirmDialog('למחוק את הרישום?', 'מחיקה'))) return;
-          try { await api('DELETE', `/api/family/${encodeURIComponent(token)}/readings/${r.id}`); toast('נמחק'); reload(); }
-          catch (e) { toast(e.message); }
-        },
-      })),
-    h('p', { class: 'muted small' }, '🔒 הקישור הזה אישי ומיועד להורי התלמיד/ה בלבד. אין להעביר אותו לאחרים.'),
+    h('section', { class: 'fam-hero' },
+      h('div', { class: 'fam-hello' }, `שלום למשפחה של ${st.first_name} 👋`),
+      h('h1', {}, `כרטיס הקריאה של ${st.first_name}`),
+      h('p', { class: 'encourage' }, encouragement(st, stats)),
+      h('button', { class: 'cta', onclick: add }, `📖 ${st.first_name} ${g(st, 'קרא', 'קראה', 'קרא/ה')} היום!`)),
+    weekCard(st, stats, readings),
+    funFacts(st, stats, readings),
+    paceJourney(st, stats),
+    stickers(st, stats, readings),
+    h('section', { class: 'fam-card' }, h('h2', {}, '📊 דקות קריאה בכל שבוע'), barChart(stats.weeks, stats.weekly_goal)),
+    h('section', { class: 'fam-card' },
+      h('div', { class: 'row spread' }, h('h2', {}, '📖 יומן הקריאה'), h('button', { onclick: add }, '+ הוספה')),
+      readings.length ? [logList, showAll] : h('p', { class: 'empty' }, 'עוד אין רישומים. לוחצים על הכפתור למעלה ומתחילים! 🌱')),
+    h('p', { class: 'muted small center' }, '🔒 הקישור הזה אישי ומיועד למשפחה בלבד. אין להעביר אותו לאחרים.'),
   );
+  if (celebrateAfter) celebrate(st, stats);
 }
 
 // ---------- staff ----------
@@ -428,6 +696,10 @@ function studentForm(initial, onSaved) {
     h('div', { class: 'form-grid' },
       h('label', {}, 'שם פרטי', h('input', { name: 'first_name', required: true, maxLength: 60, value: v('first_name') })),
       h('label', {}, 'שם משפחה', h('input', { name: 'last_name', required: true, maxLength: 60, value: v('last_name') })),
+      h('label', {}, 'בן / בת (לניסוח הפנייה להורים)', h('select', { name: 'gender' },
+        h('option', { value: '' }, '—'),
+        h('option', { value: 'f', selected: v('gender') === 'f' }, 'בת'),
+        h('option', { value: 'm', selected: v('gender') === 'm' }, 'בן'))),
       h('label', {}, 'שכבה', h('input', { name: 'grade', maxLength: 20, value: v('grade'), placeholder: 'לדוגמה: ב' })),
       h('label', {}, 'כיתה', h('input', { name: 'class_name', maxLength: 40, value: v('class_name'), placeholder: 'לדוגמה: ב2' })),
       h('label', {}, 'יעד קצב (מילים בדקה)', h('input', { type: 'number', name: 'wcpm_goal', min: 0, max: 400, value: v('wcpm_goal') })),
@@ -538,7 +810,7 @@ async function studentView(id) {
   const { student: st, readings, stats } = await api('GET', `/api/students/${id}`);
   const reload = () => studentView(id);
   const add = () => readingForm({
-    title: `רישום קריאה – ${fullName(st)}`, defaultListener: 'teacher',
+    title: `רישום קריאה – ${fullName(st)}`,
     onSave: async (d) => { await api('POST', `/api/students/${id}/readings`, d); toast('נשמר'); reload(); },
   });
   $app.replaceChildren(
@@ -557,7 +829,7 @@ async function studentView(id) {
     chartsSection(stats),
     h('section', { class: 'card' },
       h('div', { class: 'row spread' }, h('h2', {}, 'יומן קריאה'),
-        h('span', { class: 'muted small' }, Object.entries(stats.listeners).map(([k, n]) => `${LISTENERS[k] || k}: ${n}`).join(' · '))),
+        h('span', { class: 'muted small' }, Object.entries(stats.listeners).map(([k, n]) => `${listenerLabel(k)}: ${n}`).join(' · '))),
       readingsTable(readings, {
         showWho: true,
         canEdit: () => true,

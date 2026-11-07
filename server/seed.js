@@ -20,7 +20,7 @@ const kids = [
   ['יונתן', 'אברהם', 'ג', 'ג1', 95, 120, 64],
 ];
 const books = ['הזחל הרעב', 'אליעזר והגזר', 'מעשה בחמישה בלונים', 'דירה להשכיר', 'הנסיך הקטן'];
-const listeners = [['parent', 'אמא'], ['parent', 'אבא'], ['sibling', 'אחות'], ['grandparent', 'סבתא'], ['teacher', 'המורה רותי']];
+const listeners = [['parent', 'אמא'], ['parent', 'אבא'], ['uncle', 'דודה'], ['grandparent', 'סבתא'], ['homeroom', 'המחנכת רותי']];
 const pick = (a) => a[Math.floor(Math.random() * a.length)];
 
 const links = [];
@@ -33,7 +33,8 @@ for (const [first, last, grade, cls, goal, weekly, startWcpm] of kids) {
     if (Math.random() < 0.3) continue;
     const date = new Date(); date.setDate(date.getDate() - d);
     const [type, name] = pick(listeners);
-    const timed = d % 7 === 0;
+    const staff = type === 'homeroom';
+    const timed = staff && d % 2 === 0;
     const wcpm = Math.round(startWcpm + (60 - d) * 0.35 + (Math.random() * 6 - 3));
     const errors = timed ? Math.floor(Math.random() * 4) : null;
     await db.query(`INSERT INTO readings (student_id, read_on, listener_type, listener_name, minutes, book_title, pages,
@@ -41,8 +42,8 @@ for (const [first, last, grade, cls, goal, weekly, startWcpm] of kids) {
       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
     [id, isoDate(date), type, name, 5 + Math.floor(Math.random() * 20), pick(books), 2 + Math.floor(Math.random() * 8),
       timed ? wcpm + errors : null, timed ? 60 : null, errors,
-      1 + Math.floor(Math.random() * 4), 2 + Math.floor(Math.random() * 3), 1 + Math.floor(Math.random() * 3),
-      type === 'teacher' ? 'staff' : 'parent', type === 'teacher' ? teacher.id : null]);
+      staff ? 1 + Math.floor(Math.random() * 6) : null, staff ? 2 + Math.floor(Math.random() * 5) : null, 1 + Math.floor(Math.random() * 5),
+      staff ? 'staff' : 'parent', staff ? teacher.id : null]);
   }
 }
 console.log('נוספו נתוני דוגמה. מורה לדוגמה: teacher@example.com\nקישורי הורים:\n' + links.join('\n'));

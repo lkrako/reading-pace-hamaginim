@@ -64,10 +64,10 @@ test('the parent link shows only that child, without staff notes or the token', 
 });
 
 test('parents can add readings only to their own child', async () => {
-  const add = await call('POST', `/api/family/${tokenA}/readings`, { body: reading({ timed_words: 63, errors: 3 }) });
+  const add = await call('POST', `/api/family/${tokenA}/readings`, { body: reading({ enjoyment: 5 }) });
   assert.equal(add.status, 200);
   assert.equal(add.data.reading.student_id, kidA);
-  assert.equal(add.data.reading.wcpm, 60);
+  assert.equal(add.data.reading.enjoyment, 5);
   // A student_id in the body is ignored – the token decides the student.
   const sneaky = await call('POST', `/api/family/${tokenA}/readings`, { body: reading({ student_id: kidB }) });
   assert.equal(sneaky.data.reading.student_id, kidA);
@@ -77,7 +77,7 @@ test('parents can add readings only to their own child', async () => {
 test("a parent cannot delete another child's reading or a staff reading", async () => {
   const bReading = (await call('POST', `/api/family/${tokenB}/readings`, { body: reading() })).data.reading.id;
   assert.equal((await call('DELETE', `/api/family/${tokenA}/readings/${bReading}`)).status, 404);
-  const staffReading = (await call('POST', `/api/students/${kidA}/readings`, { cookie: teacher, body: reading({ listener_type: 'teacher' }) })).data.reading.id;
+  const staffReading = (await call('POST', `/api/students/${kidA}/readings`, { cookie: teacher, body: reading({ listener_type: 'homeroom' }) })).data.reading.id;
   assert.equal((await call('DELETE', `/api/family/${tokenA}/readings/${staffReading}`)).status, 404);
   const own = (await call('POST', `/api/family/${tokenA}/readings`, { body: reading() })).data.reading.id;
   assert.equal((await call('DELETE', `/api/family/${tokenA}/readings/${own}`)).status, 200);
@@ -124,4 +124,37 @@ test('form posts (non-JSON) are refused (CSRF protection)', async () => {
 test('logout invalidates the session', async () => {
   await call('POST', '/api/logout', { cookie: teacher });
   assert.equal((await call('GET', '/api/students', { cookie: teacher })).status, 401);
+});
+
+test('parent link: family listeners only, and no pace/fluency/comprehension', async () => {
+  for (const t of ['homeroom', 'principal', 'aide', 'teacher', 'sibling']) {
+    assert.equal((await call('POST', `/api/family/${tokenA}/readings`, { body: reading({ listener_type: t }) })).status, 400, t);
+  }
+  const r = (await call('POST', `/api/family/${tokenA}/readings`, {
+    body: reading({ listener_type: 'grandparent', timed_words: 80, errors: 2, fluency: 6, comprehension: 6, enjoyment: 4 }),
+  })).data.reading;
+  assert.equal(r.timed_words, null);
+  assert.equal(r.wcpm, null);
+  assert.equal(r.fluency, null);
+  assert.equal(r.comprehension, null);
+  assert.equal(r.enjoyment, 4);
+  assert.equal((await call('POST', `/api/family/${tokenA}/readings`, { body: reading({ enjoyment: 6 }) })).status, 400);
+});
+
+test('school staff readings record pace, 6-level fluency & comprehension; families see only the pace', async () => {
+  const admin2 = await login('boss@school.org');
+  const r = (await call('POST', `/api/students/${kidA}/readings`, {
+    cookie: admin2, body: reading({ listener_type: 'language_coord', timed_words: 63, errors: 3, fluency: 6, comprehension: 5, enjoyment: 5, notes: 'staff only' }),
+  })).data.reading;
+  assert.equal(r.wcpm, 60);
+  assert.equal(r.fluency, 6);
+  assert.equal((await call('POST', `/api/students/${kidA}/readings`, { cookie: admin2, body: reading({ listener_type: 'homeroom', fluency: 7 }) })).status, 400);
+  // Staff logging a family reading: assessments are dropped.
+  const fam = (await call('POST', `/api/students/${kidA}/readings`, { cookie: admin2, body: reading({ listener_type: 'uncle', fluency: 3 }) })).data.reading;
+  assert.equal(fam.fluency, null);
+  const seen = (await call('GET', `/api/family/${tokenA}`)).data.readings.find((x) => x.id === r.id);
+  assert.equal(seen.wcpm, 60);
+  assert.equal(seen.notes, undefined);
+  assert.equal(seen.fluency, undefined);
+  assert.equal(seen.comprehension, undefined);
 });
