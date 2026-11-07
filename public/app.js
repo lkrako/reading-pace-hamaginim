@@ -1317,13 +1317,11 @@ async function dashboard() {
   const search = h('input', { type: 'search', placeholder: 'חיפוש לפי שם…', 'aria-label': 'חיפוש' });
   const classSel = h('select', { 'aria-label': 'סינון לפי כיתה' }, h('option', { value: '' }, 'כל הכיתות'),
     classes.map((c) => h('option', { value: c }, c)));
-  const showInactive = h('input', { type: 'checkbox' });
   const tbody = h('tbody');
 
   const draw = () => {
     const q = search.value.trim();
-    const list = students.filter((st) => (!q || fullName(st).includes(q)) && (!classSel.value || st.class_name === classSel.value)
-      && (showInactive.checked || st.active));
+    const list = students.filter((st) => (!q || fullName(st).includes(q)) && (!classSel.value || st.class_name === classSel.value));
     tbody.replaceChildren(...list.map((st) => {
       const t = st.stats;
       const ago = daysAgo(t.last_read_on);
@@ -1342,7 +1340,7 @@ async function dashboard() {
     }));
     if (!list.length) tbody.append(h('tr', {}, h('td', { colSpan: 7, class: 'empty' }, students.length ? 'אין תוצאות' : 'עוד אין תלמידים. הוסיפו את הראשון/ה!')));
   };
-  for (const el of [search, classSel, showInactive]) el.addEventListener('input', draw);
+  for (const el of [search, classSel]) el.addEventListener('input', draw);
 
   const active = students.filter((st) => st.active);
   const readThisWeek = active.filter((st) => st.stats.week_minutes > 0).length;
@@ -1350,7 +1348,7 @@ async function dashboard() {
   const quiet = active.filter((st) => { const a = daysAgo(st.stats.last_read_on); return a === null || a > 4; }).length;
 
   $app.replaceChildren(
-    h('div', { class: 'row spread' }, h('h1', {}, 'כרטיסי קריאה'),
+    h('div', { class: 'row spread dash-head' }, h('h1', {}, 'כרטיסי קריאה'),
       h('button', { class: 'primary', onclick: () => studentForm(null, (r) => { location.hash = `#/student/${r.id}`; }) }, '+ תלמיד/ה חדש/ה')),
     h('div', { class: 'stats' },
       h('div', { class: 'stat' }, h('div', { class: 'label' }, 'תלמידים פעילים'), h('div', { class: 'value' }, active.length)),
@@ -1358,7 +1356,7 @@ async function dashboard() {
       h('div', { class: 'stat' }, h('div', { class: 'label' }, 'עמדו ביעד השבועי'), h('div', { class: 'value' }, metGoal)),
       h('div', { class: 'stat' }, h('div', { class: 'label' }, 'לא קראו 5+ ימים'), h('div', { class: `value ${quiet ? 'down' : ''}` }, quiet))),
     h('section', { class: 'card' },
-      h('div', { class: 'row' }, search, classSel, h('label', { class: 'row small' }, showInactive, 'הצגת לא פעילים')),
+      h('div', { class: 'row' }, search, classSel),
       h('div', { class: 'table-wrap' }, h('table', {},
         h('thead', {}, h('tr', {}, h('th', {}, 'שם'), h('th', {}, 'כיתה'), h('th', {}, 'דקות השבוע'), h('th', {}, 'קצב אחרון'),
           h('th', { class: 'hide-sm' }, 'שינוי בקצב'), h('th', { class: 'hide-sm' }, 'רצף'), h('th', {}, 'קריאה אחרונה'))),
