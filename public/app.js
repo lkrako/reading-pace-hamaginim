@@ -995,6 +995,34 @@ function celebrate(st, stats, unlocked = []) {
       h('button', { class: 'primary big', onclick: closeModal }, 'יופי! 😊'))));
 }
 
+/** Achievements whose current level was not yet earned according to `beforeIds` (ids like "key:level"). */
+function newlyUnlocked(achievements, newIds) {
+  return achievements.filter((a) => [...newIds].some((id) => id.startsWith(`${a.key}:`)));
+}
+
+/** Pop-up announcing new stickers / levels. canShare: parent link only (sharing uploads via the family token). */
+function newStickersModal(st, unlocked, { canShare = false } = {}) {
+  if (!unlocked.length) return;
+  const confetti = h('div', { class: 'confetti', 'aria-hidden': 'true' }, Array.from({ length: 22 }, (_, i) => {
+    const piece = h('i');
+    piece.style.setProperty('--x', `${(i * 41) % 100}%`);
+    piece.style.setProperty('--d', `${(i % 6) * 0.12}s`);
+    return piece;
+  }));
+  const one = unlocked.length === 1;
+  openModal(h('div', { class: 'celebrate' }, confetti,
+    h('div', { class: 'big-emoji' }, '🎁'),
+    h('h2', {}, one ? `${st.first_name} ${g(st, 'קיבל', 'קיבלה', 'קיבל/ה')} מדבקה חדשה!`
+      : `${st.first_name} ${g(st, 'קיבל', 'קיבלה', 'קיבל/ה')} ${unlocked.length} מדבקות חדשות!`),
+    h('div', { class: 'unlocked' },
+      unlocked.map((a) => h('div', { class: `unlocked-item ${tierClass(a.level)}` },
+        h('span', { class: 'ui-icon' }, a.icon), h('span', {}, `${a.name} · רמת ${a.tier.name} ${a.tier.medal}`),
+        canShare && !one ? h('button', { class: 'link small', 'aria-label': `שיתוף ${a.name}`, onclick: () => shareSticker(st, a) }, '📤 שיתוף') : null))),
+    h('div', { class: 'row center-row' },
+      canShare && one ? h('button', { class: 'share-btn', onclick: () => shareSticker(st, unlocked[0]) }, '📤 שיתוף ההישג') : null,
+      h('button', { class: 'primary big', onclick: closeModal }, 'יופי! 😊'))));
+}
+
 async function familyView(token, { celebrateAfter = false } = {}) {
   $nav.replaceChildren();
   document.body.classList.add('family');
@@ -1047,10 +1075,10 @@ async function familyView(token, { celebrateAfter = false } = {}) {
       readings.length ? [logList, showAll] : h('p', { class: 'empty' }, 'עוד אין רישומים. לוחצים על הכפתור למעלה ומתחילים! 🌱')),
     h('p', { class: 'muted small center' }, '🔒 הקישור הזה אישי ומיועד למשפחה בלבד. אין להעביר אותו לאחרים.'),
   );
-  if (celebrateAfter) {
-    const unlocked = achievements.filter((a) => [...newIds].some((id) => id.startsWith(`${a.key}:`)));
-    celebrate(st, stats, unlocked);
-  }
+  const unlocked = newlyUnlocked(achievements, newIds);
+  if (celebrateAfter) celebrate(st, stats, unlocked);
+  // Stickers earned since this device last opened the link (e.g. from a reading logged at school).
+  else newStickersModal(st, unlocked, { canShare: true });
 }
 
 // ---------- staff ----------
@@ -1254,9 +1282,12 @@ function parentLinkSection(st) {
   return h('section', { class: 'card' }, h('h2', {}, 'קישור אישי להורים'), body);
 }
 
-async function studentView(id) {
+async function studentView(id, { prevEarned = null } = {}) {
   const { student: st, readings, stats } = await api('GET', `/api/students/${id}`);
-  const reload = () => studentView(id);
+  const achievements = computeAchievements(readings, st, stats);
+  const earned = earnedIds(achievements);
+  // After saving a reading: reload and announce any sticker/level it unlocked.
+  const reload = () => studentView(id, { prevEarned: earned });
   const add = () => readingForm({
     title: `רישום קריאה – ${fullName(st)}`,
     onSave: async (d) => { await api('POST', `/api/students/${id}/readings`, d); toast('נשמר'); reload(); },
@@ -1291,9 +1322,10 @@ async function studentView(id) {
           await api('DELETE', `/api/readings/${r.id}`); toast('נמחק'); reload();
         },
       })),
-    stickersSection(st, computeAchievements(readings, st, stats), { collapsed: true }),
+    stickersSection(st, achievements, { collapsed: true }),
     parentLinkSection(st),
   );
+  if (prevEarned) newStickersModal(st, newlyUnlocked(achievements, earned.filter((x) => !prevEarned.includes(x))));
 }
 
 // ---------- text library (school staff) ----------
