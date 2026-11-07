@@ -1045,14 +1045,33 @@ const ROLE_LABELS = { owner: 'בעלים', admin: 'מנהל/ת מערכת', teac
 
 function renderNav() {
   if (!me) { $nav.replaceChildren(); return; }
-  $nav.replaceChildren(
+  const here = location.hash || '#/';
+  const link = (href, label) => h('a', { class: `btn${here === href || (href === '#/' && here.startsWith('#/student/')) ? ' active' : ''}`, href }, label);
+  const items = h('div', { class: 'nav-items', id: 'nav-items' },
     h('span', { class: 'who' }, me.display_name || me.email),
-    h('a', { class: 'btn', href: '#/' }, 'תלמידים'),
-    h('a', { class: 'btn', href: '#/texts' }, 'טקסטים'),
-    isAdmin() ? h('a', { class: 'btn', href: '#/users' }, 'הרשאות') : null,
-    h('button', { onclick: async () => { await api('POST', '/api/logout'); me = null; location.hash = '#/'; route(); } }, 'יציאה'),
-  );
+    link('#/', 'תלמידים'),
+    link('#/texts', 'טקסטים'),
+    isAdmin() ? link('#/users', 'הרשאות') : null,
+    h('button', { onclick: async () => { await api('POST', '/api/logout'); me = null; location.hash = '#/'; route(); } }, 'יציאה'));
+  // On mobile the items collapse into a menu opened by this button (hidden on wide screens via CSS).
+  const toggle = h('button', { class: 'nav-toggle', 'aria-label': 'תפריט', 'aria-expanded': 'false', 'aria-controls': 'nav-items' },
+    h('span', { class: 'burger', 'aria-hidden': 'true' }, h('i'), h('i'), h('i')));
+  toggle.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const open = !$nav.classList.contains('open');
+    $nav.classList.toggle('open', open);
+    toggle.setAttribute('aria-expanded', String(open));
+  });
+  items.addEventListener('click', (e) => { if (e.target.closest('a, button')) closeNav(); });
+  $nav.replaceChildren(toggle, items);
 }
+
+function closeNav() {
+  $nav.classList.remove('open');
+  $nav.querySelector('.nav-toggle')?.setAttribute('aria-expanded', 'false');
+}
+document.addEventListener('click', (e) => { if (!$nav.contains(e.target)) closeNav(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeNav(); });
 
 const LOGIN_ERRORS = {
   not_allowed: 'לחשבון Google הזה אין הרשאת גישה. פנו לבעלים או למנהל/ת המערכת כדי לקבל הרשאה.',
@@ -1415,5 +1434,5 @@ async function route() {
   }
 }
 
-window.addEventListener('hashchange', () => { if ($modal.open) closeModal(); route(); });
+window.addEventListener('hashchange', () => { if ($modal.open) closeModal(); closeNav(); route(); });
 route();

@@ -445,3 +445,30 @@ body.family .topbar { position: static; }
 .text-content-input { width: 100%; font-family: "David Libre", "Times New Roman", serif; font-size: 1.35rem; line-height: 2; }
 .warn-note { background: #fff7ed; border-radius: 10px; padding: .5rem .7rem; }
 @media (max-width: 600px) { .mark-text { font-size: 1.45rem; } }
+
+/* ===================== top navigation: menu on mobile ===================== */
+.nav-items { display: flex; gap: .4rem; align-items: center; flex-wrap: wrap; }
+.nav-items .btn.active { border-color: var(--brand); background: var(--brand-soft); font-weight: 600; }
+.nav-toggle { display: none; }
+
+@media (max-width: 700px) {
+  .topbar { position: sticky; }
+  #nav { position: static; }
+  .nav-toggle {
+    display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border-radius: 12px;
+  }
+  .burger { display: grid; gap: 5px; }
+  .burger i { display: block; width: 22px; height: 2.5px; border-radius: 2px; background: var(--ink); transition: transform .2s, opacity .2s; }
+  #nav.open .burger i:nth-child(1) { transform: translateY(7.5px) rotate(45deg); }
+  #nav.open .burger i:nth-child(2) { opacity: 0; }
+  #nav.open .burger i:nth-child(3) { transform: translateY(-7.5px) rotate(-45deg); }
+
+  .nav-items {
+    display: none; position: absolute; top: 100%; inset-inline: 0; z-index: 20;
+    flex-direction: column; align-items: stretch; gap: .35rem; padding: .7rem .8rem .9rem;
+    background: var(--card); border-bottom: 1px solid var(--line); box-shadow: 0 12px 24px -12px rgba(0, 0, 0, .25);
+  }
+  #nav.open .nav-items { display: flex; }
+  .nav-items .who { padding: .2rem .3rem .4rem; border-bottom: 1px solid var(--line); margin: 0 0 .2rem; }
+  .nav-items .btn, .nav-items button { width: 100%; text-align: start; padding: .75rem .9rem; font-size: 1.05rem; }
+}
