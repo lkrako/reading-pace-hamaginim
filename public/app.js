@@ -761,11 +761,17 @@ async function familyView(token, { celebrateAfter = false } = {}) {
   } }, `הצגת כל ${readings.length} הרישומים`) : null;
 
   $app.replaceChildren(
+    // Always-visible "add a reading" button, pinned to the top of the screen.
+    h('div', { class: 'add-bar' },
+      h('button', { class: 'add-reading', onclick: add },
+        h('span', { class: 'add-plus', 'aria-hidden': 'true' }, '+'),
+        h('span', { class: 'add-text' },
+          h('span', { class: 'add-title' }, 'הוספת רישום קריאה'),
+          h('span', { class: 'add-sub' }, `${st.first_name} ${g(st, 'קרא', 'קראה', 'קרא/ה')} היום? לוחצים כאן 📖`)))),
     h('section', { class: 'fam-hero' },
       h('div', { class: 'fam-hello' }, `שלום למשפחה של ${st.first_name} 👋`),
       h('h1', {}, `כרטיס הקריאה של ${st.first_name}`),
-      h('p', { class: 'encourage' }, encouragement(st, stats)),
-      h('button', { class: 'cta', onclick: add }, `📖 ${st.first_name} ${g(st, 'קרא', 'קראה', 'קרא/ה')} היום!`)),
+      h('p', { class: 'encourage' }, encouragement(st, stats))),
     weekCard(st, stats, readings),
     funFacts(st, stats, readings),
     paceJourney(st, stats),

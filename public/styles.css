@@ -368,3 +368,29 @@ a.btn.primary-link { background: var(--brand); color: #fff; border-color: var(--
 body.share-page { background: linear-gradient(135deg, #fff7e6, #ffe4f1); }
 body.share-page main { max-width: 560px; text-align: center; padding-top: 2rem; }
 body.share-page img { width: 100%; height: auto; border-radius: 22px; box-shadow: 0 10px 30px -12px rgba(0,0,0,.35); }
+
+/* ===================== family: pinned "add reading" button ===================== */
+body.family .topbar { position: static; }
+.add-bar {
+  position: sticky; top: 0; z-index: 6; margin: -1.2rem -1.2rem 1rem; padding: .7rem 1.2rem;
+  background: rgba(255, 247, 230, .92); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+  border-bottom: 1px solid #f3e3c6;
+}
+.add-reading {
+  width: 100%; display: flex; align-items: center; gap: .9rem; text-align: start;
+  padding: .85rem 1.1rem; border: none; border-radius: 18px; color: #fff; cursor: pointer;
+  background: linear-gradient(135deg, #16a34a, #22c55e); box-shadow: 0 8px 20px -8px rgba(22, 163, 74, .7);
+  animation: nudge 3s ease-in-out infinite;
+}
+.add-reading:hover { filter: brightness(1.06); border: none; }
+.add-reading:active { transform: scale(.98); }
+.add-plus {
+  flex: none; width: 2.6rem; height: 2.6rem; border-radius: 50%; background: #fff; color: #16a34a;
+  display: grid; place-items: center; font-size: 2rem; font-weight: 800; line-height: 1;
+}
+.add-text { display: flex; flex-direction: column; }
+.add-title { font-size: 1.3rem; font-weight: 800; }
+.add-sub { font-size: .92rem; opacity: .95; }
+@keyframes nudge { 0%, 88%, 100% { transform: translateY(0); } 92% { transform: translateY(-3px); } 96% { transform: translateY(1px); } }
+@media (max-width: 600px) { .add-bar { margin: -.8rem -.8rem .8rem; padding: .6rem .8rem; } }
+@media (prefers-reduced-motion: reduce) { .add-reading { animation: none; } }
