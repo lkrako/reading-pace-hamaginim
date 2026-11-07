@@ -101,14 +101,15 @@ function validateReading(b, { allowStaff, currentType } = {}) {
     book_title: str(b.book_title, 150),
     pages: int(b.pages, { max: 2000, name: 'מספר עמודים' }),
     timed_words: int(b.timed_words, { min: 1, max: 2000, name: 'מספר מילים' }),
-    timed_seconds: int(b.timed_seconds, { min: 10, max: 600, name: 'זמן הבדיקה' }),
+    timed_seconds: int(b.timed_seconds, { min: 5, max: 3600, name: 'זמן הבדיקה' }),
     errors: int(b.errors, { max: 2000, name: 'מספר שגיאות' }),
     fluency: int(b.fluency, { min: 1, max: 6, name: 'שטף' }),
     comprehension: int(b.comprehension, { min: 1, max: 6, name: 'הבנה' }),
     enjoyment: int(b.enjoyment, { min: 1, max: 5, name: 'איך היה' }),
     notes: str(b.notes, 1000),
   };
-  r.auto_assessment = school ? validateAutoAssessment(b.auto_assessment) : null;
+  r.text_id = school ? int(b.text_id, { min: 1, max: 1e9, name: 'טקסט' }) : null;
+  r.reading_marks = r.text_id ? validateMarks(b.reading_marks) : null;
   // Pace check, fluency and comprehension are assessed by school staff only.
   if (!school && listener_type !== currentType) {
     r.timed_words = r.timed_seconds = r.errors = r.fluency = r.comprehension = null;
@@ -119,20 +120,24 @@ function validateReading(b, { allowStaff, currentType } = {}) {
   return r;
 }
 
-/** Automatic reading check (prototype): keep only known numeric fields – never the transcript or audio. */
-function validateAutoAssessment(v) {
+/**
+ * Teacher's error marks on a library text. Kept as compact JSON:
+ * { end: last word index read (null = whole text), marks: [{ t: 'w', i } | { t: 'p', i, j } | { t: 'v', i, c }] }
+ *   w = word error, p = phrase error (words i..j), v = vowel/letter error (letter cluster c in word i)
+ */
+function validateMarks(v) {
   if (v === undefined || v === null || v === '') return null;
   let o = v;
-  if (typeof v === 'string') { try { o = JSON.parse(v); } catch { throw new HttpError(400, 'נתוני בדיקה אוטומטית לא תקינים'); } }
-  if (!o || typeof o !== 'object') return null;
-  const n = (x, max = 5000) => int(x, { max, name: 'בדיקה אוטומטית' }) ?? 0;
-  const side = (x = {}) => ({ words: n(x.words), errors: n(x.errors), seconds: n(x.seconds, 3600) });
-  return JSON.stringify({
-    engine: o.engine === 'webspeech' ? 'webspeech' : 'other',
-    auto: side(o.auto), final: side(o.final),
-    corrections: n(o.corrections),
-    text_words: n(o.text_words, 20000),
-  });
+  if (typeof v === 'string') { try { o = JSON.parse(v); } catch { throw new HttpError(400, 'סימוני שגיאות לא תקינים'); } }
+  if (!o || typeof o !== 'object' || !Array.isArray(o.marks) || o.marks.length > 3000) throw new HttpError(400, 'סימוני שגיאות לא תקינים');
+  const idx = (x) => int(x, { max: 50000, name: 'סימון' });
+  const marks = o.marks.map((m) => {
+    if (m?.t === 'w') return { t: 'w', i: idx(m.i) };
+    if (m?.t === 'p') { const i = idx(m.i), j = idx(m.j); return { t: 'p', i: Math.min(i, j), j: Math.max(i, j) }; }
+    if (m?.t === 'v') return { t: 'v', i: idx(m.i), c: int(m.c, { max: 100, name: 'סימון' }) };
+    throw new HttpError(400, 'סימוני שגיאות לא תקינים');
+  }).filter((m) => m.i !== null);
+  return JSON.stringify({ end: o.end === null || o.end === undefined ? null : idx(o.end), marks });
 }
 
 function validateStudent(b) {
@@ -151,7 +156,7 @@ function validateStudent(b) {
 }
 
 const READING_COLS = ['read_on', 'listener_type', 'listener_name', 'minutes', 'book_title', 'pages',
-  'timed_words', 'timed_seconds', 'errors', 'fluency', 'comprehension', 'enjoyment', 'notes', 'auto_assessment'];
+  'timed_words', 'timed_seconds', 'errors', 'fluency', 'comprehension', 'enjoyment', 'notes', 'text_id', 'reading_marks'];
 const STUDENT_PUBLIC_COLS = 'id, first_name, last_name, gender, grade, class_name, wcpm_goal, weekly_minutes_goal, active';
 
 // ---------- app ----------
@@ -212,14 +217,19 @@ export function createApp(dbOrPromise, {
         delete r.created_by_name; delete r.created_by;
         // Professional assessments stay with the staff; families see the pace result only.
         if (r.source === 'staff') { delete r.notes; delete r.fluency; delete r.comprehension; }
-        delete r.auto_assessment;
+        delete r.reading_marks; delete r.text_id;
       }
     }
     return { student: s, readings, stats: computeStats(readings, student) };
   }
 
+  async function checkText(db, r) {
+    if (r.text_id && !(await db.one('SELECT 1 FROM texts WHERE id = $1', [r.text_id]))) throw new HttpError(400, 'הטקסט לא נמצא');
+  }
+
   async function addReading(db, studentId, body, source, userId) {
     const r = validateReading(body, { allowStaff: source === 'staff' });
+    await checkText(db, r);
     const row = await db.one(`
       INSERT INTO readings (student_id, source, created_by, ${READING_COLS.join(', ')})
       VALUES ($1, $2, $3, ${READING_COLS.map((_, i) => `$${i + 4}`).join(', ')}) RETURNING *`,
@@ -357,6 +367,7 @@ export function createApp(dbOrPromise, {
   route('PUT', '/api/readings/(\\d+)', async ({ db, params, body }) => {
     const cur = await loadReading(db, params[0]);
     const r = validateReading(body, { allowStaff: true, currentType: cur.listener_type });
+    await checkText(db, r);
     const row = await db.one(
       `UPDATE readings SET ${READING_COLS.map((c, i) => `${c} = $${i + 1}`).join(', ')}
        WHERE id = $${READING_COLS.length + 1} RETURNING *`,
@@ -367,6 +378,63 @@ export function createApp(dbOrPromise, {
   route('DELETE', '/api/readings/(\\d+)', async ({ db, params }) => {
     await db.query('DELETE FROM readings WHERE id = $1', [(await loadReading(db, params[0])).id]);
     return { ok: true };
+  });
+
+  // ----- text library (school staff) -----
+  const countWords = (t) => t.replace(/\u05BE/g, ' ').split(/\s+/)
+    .filter((w) => /[\u05D0-\u05EA0-9A-Za-z]/.test(w)).length;
+  function validateText(b) {
+    const title = str(b.title, 120);
+    const content = String(b.content ?? '').replace(/\r\n?/g, '\n').trim().slice(0, 30000);
+    if (!title) throw new HttpError(400, 'יש לתת שם לטקסט');
+    if (countWords(content) < 3) throw new HttpError(400, 'הטקסט קצר מדי');
+    return { title, level: str(b.level, 40), content, word_count: countWords(content) };
+  }
+
+  route('GET', '/api/texts', async ({ db }) => ({
+    texts: await db.query(`SELECT t.id, t.title, t.level, t.word_count, t.active, t.created_at, u.display_name AS created_by_name,
+        (SELECT count(*)::int FROM readings r WHERE r.text_id = t.id) AS times_read
+      FROM texts t LEFT JOIN users u ON u.id = t.created_by ORDER BY t.active DESC, t.created_at DESC`),
+  }));
+
+  route('GET', '/api/texts/(\\d+)', async ({ db, params }) => {
+    const t = await db.one('SELECT id, title, level, content, word_count, active FROM texts WHERE id = $1', [Number(params[0])]);
+    if (!t) throw new HttpError(404, 'הטקסט לא נמצא');
+    return { text: t };
+  });
+
+  route('POST', '/api/texts', { maxBody: 200_000 }, async ({ db, body, user }) => {
+    const t = validateText(body);
+    const row = await db.one(`INSERT INTO texts (title, level, content, word_count, created_by) VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+      [t.title, t.level, t.content, t.word_count, user.id]);
+    return { id: row.id };
+  });
+
+  route('PUT', '/api/texts/(\\d+)', { maxBody: 200_000 }, async ({ db, params, body }) => {
+    const id = Number(params[0]);
+    if (!(await db.one('SELECT 1 FROM texts WHERE id = $1', [id]))) throw new HttpError(404, 'הטקסט לא נמצא');
+    // Changing the words of a text that was already read would shift saved error marks.
+    const used = await db.one('SELECT 1 FROM readings WHERE text_id = $1 LIMIT 1', [id]);
+    const t = validateText(body);
+    if (used) {
+      const cur = await db.one('SELECT content FROM texts WHERE id = $1', [id]);
+      if (cur.content !== t.content) throw new HttpError(409, 'כבר הקריאו את הטקסט הזה, ולכן אי אפשר לשנות את התוכן שלו (אפשר לשנות שם ורמה). כדי לשנות תוכן, יוצרים טקסט חדש.');
+    }
+    const active = body.active === undefined ? true : !!body.active;
+    await db.query('UPDATE texts SET title = $1, level = $2, content = $3, word_count = $4, active = $5 WHERE id = $6',
+      [t.title, t.level, t.content, t.word_count, active, id]);
+    return { ok: true };
+  });
+
+  // Delete a text that was never read; a text that was read is archived instead (its marks stay viewable).
+  route('DELETE', '/api/texts/(\\d+)', async ({ db, params }) => {
+    const id = Number(params[0]);
+    if (await db.one('SELECT 1 FROM readings WHERE text_id = $1 LIMIT 1', [id])) {
+      await db.query('UPDATE texts SET active = false WHERE id = $1', [id]);
+      return { archived: true };
+    }
+    await db.query('DELETE FROM texts WHERE id = $1', [id]);
+    return { deleted: true };
   });
 
   // ----- staff access by email (owner & admins) -----

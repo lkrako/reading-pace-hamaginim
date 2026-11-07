@@ -190,20 +190,36 @@ test('share titles are HTML-escaped on the public page', async () => {
   assert.ok(page.includes('&lt;script&gt;'));
 });
 
-test('automatic reading check (prototype): saved for school staff only, sanitized, hidden from parents', async () => {
+test('text library: staff add texts; readings of a text keep the teacher marks; parents never see marks', async () => {
   const staff = await login('boss@school.org');
-  const assessment = { engine: 'webspeech', text_words: 80, corrections: 2, transcript: 'SHOULD NOT BE STORED',
-    auto: { words: 50, errors: 1, seconds: 60 }, final: { words: 50, errors: 3, seconds: 60 } };
+  assert.equal((await call('POST', '/api/texts', { body: { title: 'x', content: 'אחת שתיים שלוש' } })).status, 401); // anonymous
+  const content = 'יוֹם אֶחָד דִּבֵּר הַיֶּלֶד עִם כָּל־הַחֲבֵרִים שֶׁלּוֹ בַּגַּן';
+  const { id } = (await call('POST', '/api/texts', { cookie: staff, body: { title: 'הַגַּן', level: 'ב', content } })).data;
+  const listed = (await call('GET', '/api/texts', { cookie: staff })).data.texts.find((t) => t.id === id);
+  assert.equal(listed.word_count, 9);
+
+  const marks = { end: 6, marks: [{ t: 'w', i: 1 }, { t: 'p', i: 4, j: 3 }, { t: 'v', i: 2, c: 1 }, { t: 'x', i: 1 }].slice(0, 3) };
   const r = (await call('POST', `/api/students/${kidA}/readings`, { cookie: staff, body: reading({
-    listener_type: 'homeroom', timed_words: 50, timed_seconds: 60, errors: 3, auto_assessment: JSON.stringify(assessment),
+    listener_type: 'homeroom', text_id: id, reading_marks: JSON.stringify(marks), timed_words: 7, timed_seconds: 42, errors: 4,
   }) })).data.reading;
-  const saved = JSON.parse(r.auto_assessment);
-  assert.equal(saved.corrections, 2);
-  assert.equal(saved.auto.errors, 1);
-  assert.equal(saved.final.errors, 3);
-  assert.equal(saved.transcript, undefined);
-  const fam = (await call('POST', `/api/students/${kidA}/readings`, { cookie: staff, body: reading({ listener_type: 'parent', auto_assessment: assessment }) })).data.reading;
-  assert.equal(fam.auto_assessment, null);
+  assert.equal(r.text_id, id);
+  assert.deepEqual(JSON.parse(r.reading_marks), { end: 6, marks: [{ t: 'w', i: 1 }, { t: 'p', i: 3, j: 4 }, { t: 'v', i: 2, c: 1 }] });
+  assert.equal(r.wcpm, 4); // (7-4) * 60 / 42
+
+  // invalid marks / unknown text / family listener
+  assert.equal((await call('POST', `/api/students/${kidA}/readings`, { cookie: staff, body: reading({ listener_type: 'homeroom', text_id: id, reading_marks: '{"marks":[{"t":"x"}]}' }) })).status, 400);
+  assert.equal((await call('POST', `/api/students/${kidA}/readings`, { cookie: staff, body: reading({ listener_type: 'homeroom', text_id: 99999 }) })).status, 400);
+  const fam = (await call('POST', `/api/students/${kidA}/readings`, { cookie: staff, body: reading({ listener_type: 'parent', text_id: id, reading_marks: marks }) })).data.reading;
+  assert.equal(fam.text_id, null);
+  assert.equal(fam.reading_marks, null);
+
   const seen = (await call('GET', `/api/family/${tokenA}`)).data.readings.find((x) => x.id === r.id);
-  assert.equal(seen.auto_assessment, undefined);
+  assert.equal(seen.reading_marks, undefined);
+  assert.equal(seen.text_id, undefined);
+
+  // a text that was read: content is locked, delete archives it
+  assert.equal((await call('PUT', `/api/texts/${id}`, { cookie: staff, body: { title: 'חדש', content: content + ' עוד' } })).status, 409);
+  assert.equal((await call('PUT', `/api/texts/${id}`, { cookie: staff, body: { title: 'שם חדש', content } })).status, 200);
+  assert.deepEqual((await call('DELETE', `/api/texts/${id}`, { cookie: staff })).data, { archived: true });
+  assert.equal((await call('GET', `/api/texts/${id}`, { cookie: staff })).data.text.active, false);
 });

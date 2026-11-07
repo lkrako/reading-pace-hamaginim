@@ -395,34 +395,53 @@ body.family .topbar { position: static; }
 @media (max-width: 600px) { .add-bar { margin: -.8rem -.8rem .8rem; padding: .6rem .8rem; } }
 @media (prefers-reduced-motion: reduce) { .add-reading { animation: none; } }
 
-/* ===================== prototype: automatic reading check ===================== */
-.auto-check { grid-column: 1 / -1; margin-top: .6rem; }
-.auto-toggle { width: 100%; text-align: start; font-weight: 700; background: #eef4ff; border-color: #c7d7fb; }
-.beta { font-size: .72rem; font-weight: 700; background: #7c3aed; color: #fff; padding: .05rem .45rem; border-radius: 99px; vertical-align: middle; }
-.auto-body { display: grid; gap: .6rem; margin-top: .6rem; padding: .8rem; border: 1px solid #c7d7fb; border-radius: 12px; background: #f8faff; }
-.auto-text-input { width: 100%; font-size: 1.1rem; line-height: 1.9; }
-.tiny { font-size: .75rem; }
-.auto-text {
-  font-size: 1.7rem; line-height: 2.5; background: #fff; border-radius: 12px; padding: .8rem 1rem;
-  max-height: 46vh; overflow-y: auto; border: 1px solid var(--line); font-family: "David Libre", "Frank Ruhl Libre", "Times New Roman", serif;
+
+/* ===================== stopwatch ===================== */
+.form-sticky { position: sticky; top: -1.2rem; z-index: 3; background: #fff; margin: -1.2rem -1.2rem 0; padding: 1.2rem 1.2rem .6rem; border-bottom: 1px solid var(--line); }
+.form-sticky h2 { margin-bottom: .5rem; }
+.stopwatch { background: #f0fdf4; border: 2px solid #bbf7d0; border-radius: 14px; padding: .5rem .7rem; }
+.stopwatch.running { background: #dcfce7; border-color: #22c55e; }
+.sw-row { display: flex; align-items: center; gap: .6rem; }
+.sw-icon { font-size: 1.4rem; }
+.sw-face { font-size: 1.8rem; font-weight: 800; font-variant-numeric: tabular-nums; direction: ltr; min-width: 5ch; }
+.stopwatch.running .sw-face { color: #15803d; }
+.sw-main { font-weight: 700; background: #16a34a; color: #fff; border: none; padding: .5rem 1rem; border-radius: 10px; }
+.stopwatch.running .sw-main { background: #dc2626; }
+.sw-reset { font-size: 1.2rem; padding: .35rem .7rem; }
+.sw-hint { font-size: .78rem; color: var(--muted); margin-top: .3rem; }
+.stopwatch.big .sw-face { font-size: 2.3rem; }
+.stopwatch.big .sw-main { font-size: 1.1rem; padding: .7rem 1.3rem; }
+.or-sep { font-size: .85rem; color: var(--muted); margin: .6rem 0 .3rem; }
+
+/* ===================== reading a text + error marks ===================== */
+.reader-box { display: grid; gap: .5rem; }
+.mark-toolbar { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
+.mark-modes > div[role=radiogroup] { gap: .3rem; }
+.mark-modes button { padding: .4rem .75rem; border-radius: 999px; font-weight: 600; }
+.mark-modes button.on { background: #7c3aed; border-color: #7c3aed; color: #fff; }
+.mark-help { font-size: .82rem; color: #6d28d9; min-height: 1.2em; }
+.mark-text {
+  font-family: "David Libre", "Frank Ruhl Libre", "Times New Roman", serif; font-size: 1.75rem; line-height: 2.6;
+  background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: .7rem 1rem; max-height: 55vh; overflow-y: auto;
 }
-.auto-text .w { border-radius: 6px; padding: 0 .08em; transition: background .2s; }
-.auto-text .w.done { background: #dcfce7; }
-.auto-text .w.miss { background: #fee2e2; text-decoration: underline wavy #ef4444; text-underline-offset: 6px; }
-.auto-text .w.here { outline: 3px solid #f59e0b; }
-.auto-text.result .w { cursor: pointer; }
-.auto-text.result .w:hover { outline: 2px dashed var(--brand); }
-.auto-text .w.fixed { box-shadow: inset 0 -3px 0 #7c3aed; }
-.auto-clock { font-size: 1.6rem; font-weight: 800; min-width: 3ch; text-align: center; background: #fff; border-radius: 10px; padding: 0 .5rem; }
-.auto-status { font-weight: 600; }
-.auto-summary { text-align: center; }
-.auto-stars { font-size: 2rem; min-height: 2.4rem; }
-.auto-nums { display: grid; grid-template-columns: repeat(5, 1fr); gap: .4rem; }
-.auto-nums div { background: #fff; border-radius: 10px; padding: .4rem .2rem; display: flex; flex-direction: column; }
-.auto-nums strong { font-size: 1.4rem; }
-.auto-nums span { font-size: .72rem; color: var(--muted); }
-.auto-legend .w { padding: .1rem .4rem; border-radius: 6px; background: #fff; border: 1px solid var(--line); }
-.auto-legend .w.done { background: #dcfce7; } .auto-legend .w.miss { background: #fee2e2; }
+.mark-text .mw { border-radius: 6px; padding: 0 .1em; cursor: pointer; transition: background .15s; }
+.mark-text.readonly .mw { cursor: default; }
+.mark-text:not(.readonly) .mw:hover { background: #f3e8ff; }
+.mw.err-word { background: #fee2e2; text-decoration: underline wavy #dc2626; text-underline-offset: 7px; }
+.mw.err-phrase { background: #ffedd5; box-shadow: inset 0 -3px 0 #f97316; border-radius: 0; }
+.mw.err-phrase.p-start { border-start-start-radius: 8px; border-end-start-radius: 8px; }
+.mw.err-phrase.p-end { border-start-end-radius: 8px; border-end-end-radius: 8px; }
+.mw.p-pending { outline: 2px dashed #f97316; }
+.mw .bad-letter { color: #7c3aed; background: #ede9fe; border-radius: 4px; text-decoration: underline 3px #7c3aed; text-underline-offset: 6px; }
+.mw.unread { opacity: .35; }
+.mw.end-here { outline: 3px solid #0ea5e9; }
+.vowel-box { background: #faf5ff; border: 1px solid #ddd6fe; border-radius: 12px; padding: .6rem; display: grid; gap: .4rem; }
+.vowel-letters { display: flex; flex-wrap: wrap; gap: .35rem; }
+.vowel-letters button { font-family: "David Libre", "Times New Roman", serif; font-size: 2rem; min-width: 3rem; padding: .1rem .5rem; line-height: 1.6; }
+.vowel-letters button.on { background: #ede9fe; border-color: #7c3aed; color: #6d28d9; }
+.live-summary { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; font-weight: 600; background: #f8fafc; border-radius: 10px; padding: .5rem .7rem; }
+.marks-legend { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem; font-weight: 500; color: var(--muted); }
+.marks-legend .mw { padding: .05rem .4rem; border-radius: 6px; color: var(--ink); }
+.text-content-input { width: 100%; font-family: "David Libre", "Times New Roman", serif; font-size: 1.35rem; line-height: 2; }
 .warn-note { background: #fff7ed; border-radius: 10px; padding: .5rem .7rem; }
-.auto-badge { font-size: .75rem; margin-top: .15rem; color: #7c3aed; font-weight: 700; cursor: help; }
-@media (max-width: 600px) { .auto-nums { grid-template-columns: repeat(3, 1fr); } .auto-text { font-size: 1.45rem; } }
+@media (max-width: 600px) { .mark-text { font-size: 1.45rem; } }

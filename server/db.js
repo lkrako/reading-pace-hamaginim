@@ -63,8 +63,23 @@ export const SCHEMA_FOR_TESTS = [
   )`,
   `CREATE INDEX IF NOT EXISTS readings_student_idx ON readings (student_id, read_on)`,
 
-  // Prototype: automatic reading check (speech recognition) – automatic vs. teacher-corrected counts.
-  `ALTER TABLE readings ADD COLUMN IF NOT EXISTS auto_assessment TEXT`,
+  // The speech-recognition prototype was removed.
+  `ALTER TABLE readings DROP COLUMN IF EXISTS auto_assessment`,
+
+  // Text library (school staff). Texts are archived, never hard-deleted, so past readings keep their marks.
+  `CREATE TABLE IF NOT EXISTS texts (
+    id          INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    title       TEXT NOT NULL,
+    level       TEXT,
+    content     TEXT NOT NULL,
+    word_count  INTEGER NOT NULL,
+    active      BOOLEAN NOT NULL DEFAULT true,
+    created_by  INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+  )`,
+  // A reading of a library text, with the teacher's error marks: {"end": <last word index read or null>, "marks": [...]}
+  `ALTER TABLE readings ADD COLUMN IF NOT EXISTS text_id INTEGER REFERENCES texts(id) ON DELETE SET NULL`,
+  `ALTER TABLE readings ADD COLUMN IF NOT EXISTS reading_marks TEXT`,
 
   `ALTER TABLE students ADD COLUMN IF NOT EXISTS gender TEXT CHECK (gender IN ('m','f'))`,
 
