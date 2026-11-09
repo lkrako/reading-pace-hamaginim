@@ -28,6 +28,33 @@ export const SCHEMA_FOR_TESTS = [
     created_at           TIMESTAMPTZ NOT NULL DEFAULT now()
   )`,
 
+  // Internal staff follow-up. Kept separate from all parent-facing pupil fields.
+  `CREATE TABLE IF NOT EXISTS attention_items (
+    id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    student_id INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+    category TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    priority TEXT NOT NULL DEFAULT 'normal',
+    action TEXT NOT NULL DEFAULT '',
+    assignee TEXT NOT NULL DEFAULT '',
+    review_on TEXT,
+    status TEXT NOT NULL DEFAULT 'open',
+    outcome TEXT NOT NULL DEFAULT '',
+    version INTEGER NOT NULL DEFAULT 1,
+    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    updated_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  )`,
+  `CREATE INDEX IF NOT EXISTS attention_student_idx ON attention_items(student_id)`,
+  `CREATE TABLE IF NOT EXISTS attention_history (
+    id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    item_id INTEGER NOT NULL REFERENCES attention_items(id) ON DELETE CASCADE,
+    snapshot JSONB NOT NULL,
+    changed_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    changed_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  )`,
+
   `CREATE TABLE IF NOT EXISTS auth_sessions (
     token_hash TEXT PRIMARY KEY,
     user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,

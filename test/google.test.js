@@ -39,7 +39,7 @@ async function googleLogin(identity, { tamperState = false } = {}) {
   const state = tamperState ? 'evil' : google.searchParams.get('state');
   const cb = await get(`/api/auth/google/callback?code=abc&state=${state}`, cookieOf(start, 'rc_oauth'));
   assert.equal(cb.status, 302);
-  return { location: cb.headers.get('location'), session: cookieOf(cb, 'rc_session') };
+  return { location: cb.headers.get('location'), session: cookieOf(cb, 'rc_session'), failure: cookieOf(cb, 'rc_login_failure'), headers: cb.headers };
 }
 
 test('the owner (lkrako@gmail.com) exists automatically and can sign in with Google', async () => {
@@ -54,6 +54,13 @@ test('an email without access is refused', async () => {
   const r = await googleLogin({ sub: 'x', email: 'random@gmail.com' });
   assert.equal(r.location, '/?login_error=not_allowed');
   assert.equal(r.session, undefined);
+  assert.ok(!r.location.includes('random@gmail.com'), 'email is never added to the redirect URL');
+  const config = await get('/api/auth/config', r.failure);
+  assert.deepEqual((await config.json()).loginFailure, { code: 'not_allowed', email: 'random@gmail.com' });
+  assert.match(config.headers.get('cache-control'), /no-store/);
+  assert.match(config.headers.get('set-cookie'), /Max-Age=0/);
+  assert.equal((await (await get('/api/auth/config')).json()).loginFailure, undefined);
+  assert.equal((await get('/api/me', r.failure)).status, 401, 'diagnostic cookie never grants access');
 });
 
 test('unverified emails and bad state are refused', async () => {
@@ -62,7 +69,22 @@ test('unverified emails and bad state are refused', async () => {
 });
 
 test('a different Google account using the same email is refused once bound', async () => {
-  assert.equal((await googleLogin({ sub: 'someone-else', email: 'lkrako@gmail.com' })).location, '/?login_error=not_allowed');
+  const r = await googleLogin({ sub: 'someone-else', email: 'lkrako@gmail.com' });
+  assert.equal(r.location, '/?login_error=account_mismatch');
+  assert.equal(r.session, undefined);
+  assert.deepEqual((await (await get('/api/auth/config', r.failure)).json()).loginFailure,
+    { code: 'account_mismatch', email: 'lkrako@gmail.com' });
+  const good = await googleLogin({ sub: 'owner-1', email: 'lkrako@gmail.com' });
+  assert.ok(good.session, 'failed login must not change the stored account binding');
+  assert.match(good.headers.getSetCookie().find(c => c.startsWith('rc_login_failure=')), /Max-Age=0/);
+});
+
+test('invalid or expired login diagnostics are ignored', async () => {
+  for (const value of ['invalid', Buffer.from(JSON.stringify({ code: 'not_allowed', email: 'random@gmail.com', expiresAt: Date.now() - 1000 })).toString('base64url')]) {
+    const r = await get('/api/auth/config', `rc_login_failure=${value}`);
+    assert.equal(r.status, 200);
+    assert.equal((await r.json()).loginFailure, undefined);
+  }
 });
 
 test('owner grants access by email; admins manage teachers only; the owner is protected', async () => {

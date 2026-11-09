@@ -12,6 +12,7 @@ import {
 } from '/scales.js';
 import { TIERS, computeAchievements, earnedIds, earnedCount, totalLevels, maxStreak } from '/achievements.js';
 import { tokenizeText, letterClusters, summarizeMarks } from '/text-tools.js';
+import { ATTENTION_CATEGORIES, ATTENTION_PRIORITIES, ATTENTION_STATUSES } from '/attention.js';
 
 /** Gendered Hebrew: g(student, 'קרא', 'קראה') → by the student's gender, or 'קרא/ה' when unknown. */
 const g = (st, m, f, both = `${m}/${f}`) => (st?.gender === 'f' ? f : st?.gender === 'm' ? m : both);
@@ -1200,6 +1201,7 @@ function renderNav() {
   const items = h('div', { class: 'nav-items', id: 'nav-items' },
     h('span', { class: 'who' }, me.display_name || me.email),
     link('#/', 'תלמידים'),
+    link('#/attention', 'תשומת לב השבוע'),
     link('#/texts', 'טקסטים'),
     isAdmin() ? link('#/users', 'הרשאות') : null,
     h('button', { onclick: async () => { await api('POST', '/api/logout'); me = null; location.hash = '#/'; route(); } }, 'יציאה'));
@@ -1225,6 +1227,7 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeNav()
 
 const LOGIN_ERRORS = {
   not_allowed: 'לחשבון Google הזה אין הרשאת גישה. פנו לבעלים או למנהל/ת המערכת כדי לקבל הרשאה.',
+  account_mismatch: 'כתובת המייל מורשית, אבל חשבון Google לא תואם לחשבון שקושר להרשאה בעבר. פנו לבעלים לבדיקת קישור החשבון.',
   cancelled: 'הכניסה בוטלה.',
   failed: 'הכניסה נכשלה. נסו שוב.',
   not_configured: 'הכניסה עם Google עדיין לא הוגדרה בשרת.',
@@ -1240,9 +1243,16 @@ function googleLogo() {
 
 async function loginView() {
   const params = new URLSearchParams(location.search);
-  const loginError = LOGIN_ERRORS[params.get('login_error')];
+  const errorCode = params.get('login_error');
+  let loginError = LOGIN_ERRORS[errorCode];
   if (params.has('login_error')) history.replaceState(null, '', location.pathname + location.hash);
   const config = await api('GET', '/api/auth/config').catch(() => ({}));
+  if (loginError && config.loginFailure?.code === errorCode) {
+    const email = config.loginFailure.email;
+    loginError = errorCode === 'not_allowed'
+      ? `Google זיהה את החשבון ${email}, אך לכתובת הזו לא נמצאה הרשאה באפליקציה. יש להשוות את הכתובת במדויק לרשימת ההרשאות, כולל נקודות ואיות. אפשר ללחוץ שוב על כניסה ולבחור חשבון אחר.`
+      : `Google זיהה את החשבון ${email}. ${loginError}`;
+  }
 
   const err = errorBox();
   if (loginError) showError(err, { message: loginError });
@@ -1349,7 +1359,8 @@ async function dashboard() {
 
   $app.replaceChildren(
     h('div', { class: 'row spread dash-head' }, h('h1', {}, 'כרטיסי קריאה'),
-      h('button', { class: 'primary', onclick: () => studentForm(null, (r) => { location.hash = `#/student/${r.id}`; }) }, '+ תלמיד/ה חדש/ה')),
+      h('div', { class: 'row' }, h('a', { class: 'btn', href: '#/attention' }, '♡ למי כדאי לשים לב השבוע?'),
+        h('button', { class: 'primary', onclick: () => studentForm(null, (r) => { location.hash = `#/student/${r.id}`; }) }, '+ תלמיד/ה חדש/ה'))),
     h('div', { class: 'stats' },
       h('div', { class: 'stat' }, h('div', { class: 'label' }, 'תלמידים פעילים'), h('div', { class: 'value' }, active.length)),
       h('div', { class: 'stat' }, h('div', { class: 'label' }, 'קראו השבוע'), h('div', { class: 'value' }, readThisWeek)),
@@ -1391,7 +1402,9 @@ function parentLinkSection(st) {
 }
 
 async function studentView(id, { prevEarned = null } = {}) {
-  const { student: st, readings, stats } = await api('GET', `/api/students/${id}`);
+  const [{ student: st, readings, stats }, attention] = await Promise.all([
+    api('GET', `/api/students/${id}`), api('GET', `/api/students/${id}/attention`),
+  ]);
   const achievements = computeAchievements(readings, st, stats);
   const earned = earnedIds(achievements);
   // After saving a reading: reload and announce any sticker/level it unlocked.
@@ -1431,9 +1444,152 @@ async function studentView(id, { prevEarned = null } = {}) {
         },
       })),
     stickersSection(st, achievements, { collapsed: true }),
+    studentAttention(st, attention, reload),
     parentLinkSection(st),
   );
   if (prevEarned) newStickersModal(st, newlyUnlocked(achievements, earned.filter((x) => !prevEarned.includes(x))));
+}
+
+// ---------- internal staff follow-up ----------
+
+function attentionSelect(name, labels, value) {
+  const select = h('select', { name }, Object.entries(labels).map(([key, label]) => h('option', { value: key }, label)));
+  select.value = value;
+  return select;
+}
+
+function attentionForm({ students, studentId, initial = {}, onSaved }) {
+  const err = errorBox();
+  const editing = !!initial.id;
+  const student = attentionSelect('student_id', Object.fromEntries(students.map((st) => [st.id, `${fullName(st)}${st.class_name ? ` · ${st.class_name}` : ''}`])), String(studentId || students[0]?.id || ''));
+  student.required = true;
+  student.disabled = editing || !!studentId;
+  const status = attentionSelect('status', ATTENTION_STATUSES, initial.status || 'open');
+  const outcome = h('textarea', { name: 'outcome', maxLength: 2000, rows: 2 }, initial.outcome || '');
+  const syncStatus = () => { outcome.required = status.value === 'resolved'; };
+  status.addEventListener('change', syncStatus); syncStatus();
+  const save = h('button', { class: 'primary', type: 'submit' }, 'שמירת מעקב');
+  const form = h('form', { class: 'grid' },
+    h('h2', {}, editing ? 'עדכון מעקב' : 'הוספת תשומת לב אישית'),
+    h('p', { class: 'muted small' }, 'פנימי לצוות בלבד. תארו מה נצפה, מה מעורר דאגה ומה הצעד הבא.'),
+    h('label', {}, 'תלמיד/ה', student),
+    h('div', { class: 'form-grid' },
+      h('label', {}, 'תחום', attentionSelect('category', ATTENTION_CATEGORIES, initial.category || 'reading')),
+      h('label', {}, 'עדיפות', attentionSelect('priority', ATTENTION_PRIORITIES, initial.priority || 'normal')),
+      h('label', {}, 'מצב המעקב', status)),
+    h('label', {}, 'מה מעורר דאגה או דורש תשומת לב?', h('textarea', { name: 'reason', required: true, maxLength: 2000, rows: 3 }, initial.reason || '')),
+    h('label', {}, 'הצעד הבא המתוכנן', h('textarea', { name: 'action', maxLength: 2000, rows: 2, placeholder: 'לדוגמה: שיחה אישית עם התלמיד/ה' }, initial.action || '')),
+    h('div', { class: 'form-grid' },
+      h('label', {}, 'אחראי/ת למעקב', h('input', { name: 'assignee', maxLength: 100, value: initial.assignee || '' })),
+      h('label', {}, 'מועד לבדיקה חוזרת', h('input', { name: 'review_on', type: 'date', value: initial.review_on || '' }))),
+    h('label', {}, 'מה נעשה / סיכום המעקב (חובה בסגירה)', outcome),
+    err,
+    h('div', { class: 'row' }, save, h('button', { type: 'button', onclick: closeModal }, 'ביטול')));
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault(); save.disabled = true;
+    try {
+      const body = { ...formData(form), version: initial.version };
+      await api(editing ? 'PUT' : 'POST', editing ? `/api/attention/${initial.id}` : `/api/students/${student.value}/attention`, body);
+    } catch (ex) { showError(err, ex); save.disabled = false; return; }
+    closeModal(); toast('המעקב נשמר לצוות');
+    try { await onSaved(); } catch { toast('המעקב נשמר. יש לרענן כדי לראות את העדכון'); }
+  });
+  openModal(form);
+}
+
+function attentionItem(st, item, onSaved) {
+  return h('article', { class: `attention-item${item.priority === 'high' && item.status !== 'resolved' ? ' attention-high' : ''}` },
+    h('div', { class: 'row spread' },
+      h('div', { class: 'row' }, h('strong', {}, ATTENTION_CATEGORIES[item.category]),
+        h('span', { class: 'badge' }, ATTENTION_STATUSES[item.status]),
+        item.priority === 'high' ? h('span', { class: 'badge warn' }, ATTENTION_PRIORITIES.high) : null),
+      h('button', { class: 'link', onclick: () => attentionForm({ students: [st], studentId: st.id, initial: item, onSaved }) }, 'עדכון / סגירה')),
+    h('p', { class: 'attention-text' }, item.reason),
+    item.action ? h('p', { class: 'attention-text' }, h('strong', {}, 'הצעד הבא: '), item.action) : null,
+    h('div', { class: 'row small muted' },
+      h('span', {}, `אחראי/ת: ${item.assignee || 'טרם נקבע/ה'}`),
+      h('span', {}, `בדיקה חוזרת: ${fmtDate(item.review_on)}`)),
+    item.outcome ? h('p', { class: 'attention-text small' }, h('strong', {}, 'מה נעשה / סיכום: '), item.outcome) : null,
+    h('p', { class: 'small muted' }, `עודכן ${new Date(item.updated_at).toLocaleString('he-IL', { timeZone: 'Asia/Jerusalem' })} · ${item.updated_by_name || 'צוות'}`));
+}
+
+function studentAttention(st, { items, history }, onSaved) {
+  const open = items.filter((a) => a.status !== 'resolved');
+  const closed = items.filter((a) => a.status === 'resolved');
+  return h('section', { class: 'card' },
+    h('div', { class: 'row spread' }, h('h2', {}, '♡ תשומת לב ומעקב'),
+      st.active ? h('button', { onclick: () => attentionForm({ students: [st], studentId: st.id, onSaved }) }, '+ מעקב אישי') : null),
+    h('p', { class: 'muted small' }, 'פנימי לצוות בלבד · אינו מוצג בקישור ההורים'),
+    open.length ? open.map((a) => attentionItem(st, a, onSaved)) : h('p', { class: 'muted' }, 'אין כרגע מעקבים פתוחים.'),
+    closed.length ? h('details', {}, h('summary', {}, `מעקבים שנסגרו (${closed.length})`), closed.map((a) => attentionItem(st, a, onSaved))) : null,
+    history.length ? h('details', { class: 'attention-history' }, h('summary', {}, `היסטוריית עדכונים (${history.length})`),
+      history.map((event) => h('div', { class: 'attention-item small' },
+        h('strong', {}, `${new Date(event.changed_at).toLocaleString('he-IL', { timeZone: 'Asia/Jerusalem' })} · ${event.changed_by_name || 'צוות'}`),
+        h('p', {}, `${ATTENTION_CATEGORIES[event.snapshot.category]} · ${ATTENTION_STATUSES[event.snapshot.status]} · ${ATTENTION_PRIORITIES[event.snapshot.priority]}`),
+        h('p', { class: 'attention-text' }, event.snapshot.reason),
+        h('p', { class: 'attention-text' }, `צעד מתוכנן: ${event.snapshot.action || '—'}`),
+        h('p', {}, `אחראי/ת: ${event.snapshot.assignee || '—'} · בדיקה חוזרת: ${fmtDate(event.snapshot.review_on)}`),
+        event.snapshot.outcome ? h('p', { class: 'attention-text' }, `מה נעשה / סיכום: ${event.snapshot.outcome}`) : null))) : null);
+}
+
+async function attentionView() {
+  const { students, items, week } = await api('GET', '/api/attention');
+  students.sort((a, b) => (a.class_name || '').localeCompare(b.class_name || '', 'he', { numeric: true }) || fullName(a).localeCompare(fullName(b), 'he'));
+  const search = h('input', { type: 'search', placeholder: 'חיפוש תלמיד/ה או תוכן מעקב…', 'aria-label': 'חיפוש במעקבים' });
+  const classes = [...new Set(students.map((st) => st.class_name).filter(Boolean))];
+  const classFilter = attentionSelect('', { '': 'כל הכיתות', ...Object.fromEntries(classes.map((c) => [c, c])) }, '');
+  classFilter.setAttribute('aria-label', 'סינון לפי כיתה');
+  const category = attentionSelect('', { '': 'כל התחומים', ...ATTENTION_CATEGORIES }, '');
+  category.setAttribute('aria-label', 'סינון לפי תחום');
+  const scope = attentionSelect('', { week: 'לטיפול השבוע', all: 'כל המעקבים הפתוחים', resolved: 'מעקבים שנסגרו' }, 'week');
+  scope.setAttribute('aria-label', 'תקופת המעקב');
+  const list = h('div', { class: 'attention-list', 'aria-live': 'polite' });
+  const open = items.filter((a) => a.status !== 'resolved');
+  const due = (a) => !a.review_on || a.review_on <= week.to || a.priority === 'high';
+  const count = (label, n) => h('div', { class: 'stat' }, h('div', { class: 'label' }, label), h('div', { class: 'value' }, n));
+  const draw = () => {
+    const q = search.value.trim().toLocaleLowerCase('he');
+    const cards = [];
+    for (const st of students) {
+      if (classFilter.value && st.class_name !== classFilter.value) continue;
+      const own = items.filter((a) => a.student_id === st.id
+        && (scope.value === 'resolved' ? a.status === 'resolved' : a.status !== 'resolved')
+        && (scope.value !== 'week' || due(a)) && (!category.value || a.category === category.value));
+      const signals = scope.value === 'resolved' ? [] : st.signals.filter((a) => !category.value || a.category === category.value);
+      if (!own.length && !signals.length) continue;
+      if (q && !`${fullName(st)} ${own.map((a) => `${a.reason} ${a.action} ${a.assignee} ${a.outcome}`).join(' ')}`.toLocaleLowerCase('he').includes(q)) continue;
+      const high = own.some((a) => a.priority === 'high' && a.status !== 'resolved');
+      const overdue = own.some((a) => a.status !== 'resolved' && a.review_on && a.review_on < week.today);
+      const card = h('section', { class: `card attention-pupil${high ? ' attention-high' : ''}` },
+        h('div', { class: 'row spread' },
+          h('div', {}, h('h2', {}, h('a', { href: `#/student/${st.id}` }, fullName(st))), h('span', { class: 'muted small' }, st.class_name || 'ללא כיתה'),
+            overdue ? h('span', { class: 'badge warn' }, 'מועד הבדיקה החוזרת עבר') : null),
+          h('button', { onclick: () => attentionForm({ students, studentId: st.id, onSaved: attentionView }) }, '+ מעקב אישי')),
+        own.map((a) => attentionItem(st, a, attentionView)),
+        signals.length ? h('div', { class: 'attention-signals' }, h('h3', {}, 'סימנים מנתוני הקריאה · לבדיקה של הצוות'),
+          signals.map((signal) => h('div', { class: 'attention-signal' },
+            h('div', {}, h('strong', {}, signal.label), h('p', { class: 'small muted' }, signal.detail)),
+            h('button', { class: 'link', onclick: () => attentionForm({ students, studentId: st.id,
+              initial: { category: signal.category, reason: `${signal.label}. ${signal.detail}` }, onSaved: attentionView }) }, 'פתיחת מעקב')))) : null);
+      cards.push({ card, rank: high ? 0 : overdue ? 1 : own.length ? 2 : 3 });
+    }
+    cards.sort((a, b) => a.rank - b.rank);
+    list.replaceChildren(...cards.map((c) => c.card));
+    if (!cards.length) list.append(h('section', { class: 'card empty' }, 'אין תלמידים להצגה בסינון הנוכחי. אפשר להוסיף מעקב אישי לכל תלמיד/ה פעיל/ה.'));
+  };
+  for (const el of [search, classFilter, category, scope]) el.addEventListener('input', draw);
+  $app.replaceChildren(
+    h('div', { class: 'row spread dash-head' }, h('div', {}, h('h1', {}, 'למי כדאי לשים לב השבוע?'),
+      h('p', { class: 'muted small' }, `${fmtDate(week.from)}–${fmtDate(week.to)} · פנימי לצוות בלבד`)),
+      h('button', { class: 'primary', disabled: !students.length, onclick: () => attentionForm({ students, onSaved: attentionView }) }, '+ הוספת מעקב אישי')),
+    h('p', { class: 'attention-intro' }, 'מקום לרכז ילדים שמעוררים דאגה או זקוקים לתמיכה: בקריאה, בלמידה, ברגש, בחברה ובתחומים נוספים. סימנים מנתוני הקריאה הם הזמנה לבדיקה; היעדר דיווח אינו מעיד בהכרח שלא הייתה קריאה.'),
+    h('div', { class: 'stats' },
+      count('ילדים עם מעקב פתוח', new Set(open.map((a) => a.student_id)).size),
+      count('מעקבים בעדיפות גבוהה', open.filter((a) => a.priority === 'high').length),
+      count('מועד הבדיקה החוזרת עבר', open.filter((a) => a.review_on && a.review_on < week.today).length),
+      count('ילדים עם סימן מנתוני הקריאה', students.filter((st) => st.signals.length).length)),
+    h('section', { class: 'card attention-filters' }, search, classFilter, category, scope), list);
+  draw();
 }
 
 // ---------- text library (school staff) ----------
@@ -1583,6 +1739,7 @@ async function route() {
     if ((m = hash.match(/^#\/student\/(\d+)$/))) await studentView(m[1]);
     else if (hash === '#/users' && isAdmin()) await usersView();
     else if (hash === '#/texts') await textsView();
+    else if (hash === '#/attention') await attentionView();
     else await dashboard();
     window.scrollTo(0, 0);
   } catch (e) {

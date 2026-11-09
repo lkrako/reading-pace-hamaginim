@@ -6,10 +6,13 @@ import {
 } from './auth.js';
 import { newOAuthState, authorizationUrl, exchangeCode } from './google.js';
 import { computeStats, wcpmOf } from './stats.js';
+import { attentionSignals, attentionWeek } from './attention.js';
+import { ATTENTION_CATEGORIES, ATTENTION_PRIORITIES, ATTENTION_STATUSES } from '../public/attention.js';
 import { REMINDER_SCHEDULE, parseSubscription, reminderPayload, sendDailyReminders, webPushSender } from './reminders.js';
 
 const COOKIE = 'rc_session';
 const OAUTH_COOKIE = 'rc_oauth';
+const LOGIN_FAILURE_COOKIE = 'rc_login_failure';
 export const DEFAULT_OWNER_EMAIL = 'lkrako@gmail.com';
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 import { isStaffListener, isFamilyListener } from '../public/scales.js';
@@ -161,6 +164,25 @@ const READING_COLS = ['read_on', 'listener_type', 'listener_name', 'minutes', 'b
   'timed_words', 'timed_seconds', 'errors', 'fluency', 'comprehension', 'enjoyment', 'notes', 'text_id', 'reading_marks'];
 const STUDENT_PUBLIC_COLS = 'id, first_name, last_name, gender, grade, class_name, wcpm_goal, weekly_minutes_goal, active';
 
+function validateAttention(b) {
+  const text = (name, max, required = false) => {
+    if (typeof b[name] !== 'string' || b[name].length > max || (required && !b[name].trim())) {
+      throw new HttpError(400, 'יש למלא את סיבת המעקב ולשמור על אורך השדות המותר');
+    }
+    return b[name].trim();
+  };
+  if (!Object.hasOwn(ATTENTION_CATEGORIES, b.category) || !Object.hasOwn(ATTENTION_PRIORITIES, b.priority)
+    || !Object.hasOwn(ATTENTION_STATUSES, b.status)) throw new HttpError(400, 'פרטי מעקב לא תקינים');
+  const review = b.review_on || null;
+  if (review !== null && (typeof review !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(review)
+    || !isDate(review) || new Date(review).toISOString().slice(0, 10) !== review)) throw new HttpError(400, 'תאריך מעקב לא תקין');
+  const outcome = text('outcome', 2000);
+  if (b.status === 'resolved' && !outcome) throw new HttpError(400, 'יש להוסיף סיכום לפני סגירת המעקב');
+  return { category: b.category, reason: text('reason', 2000, true), priority: b.priority,
+    action: text('action', 2000), assignee: text('assignee', 100), review_on: review, status: b.status, outcome };
+}
+const ATTENTION_COLS = ['category', 'reason', 'priority', 'action', 'assignee', 'review_on', 'status', 'outcome'];
+
 // ---------- app ----------
 
 /**
@@ -261,20 +283,38 @@ export function createApp(dbOrPromise, {
     return `${proto}://${host}`;
   };
   const callbackUrl = (req) => `${baseUrl(req)}/api/auth/google/callback`;
+  // Display-only diagnostic, never an authorization credential. Keep the email out of URLs/logs.
+  const failureCookie = (value, maxAge = 0) => `${LOGIN_FAILURE_COOKIE}=${value}; Path=/api/auth; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secureCookies ? '; Secure' : ''}`;
 
-  route('GET', '/api/auth/config', { public: true }, () => ({ google: googleEnabled, devLogin }));
+  route('GET', '/api/auth/config', { public: true }, ({ req, res }) => {
+    const raw = parseCookies(req)[LOGIN_FAILURE_COOKIE];
+    let loginFailure;
+    try {
+      const value = JSON.parse(Buffer.from(raw || '', 'base64url').toString('utf8'));
+      if (['not_allowed', 'account_mismatch'].includes(value.code) && typeof value.email === 'string'
+        && value.email.length <= 254 && EMAIL_RE.test(value.email)
+        && Number.isFinite(value.expiresAt) && value.expiresAt > Date.now() && value.expiresAt <= Date.now() + 120_000) {
+        loginFailure = { code: value.code, email: value.email };
+      }
+    } catch { /* Missing or malformed display-only cookie. */ }
+    send(res, 200, { google: googleEnabled, devLogin, ...(loginFailure ? { loginFailure } : {}) },
+      raw ? { 'Set-Cookie': failureCookie('') } : {});
+  });
 
   route('GET', '/api/auth/google', { public: true }, ({ req, res }) => {
     if (!googleEnabled) throw new HttpError(503, 'הכניסה עם Google עדיין לא הוגדרה');
     const { state, verifier, challenge } = newOAuthState();
     // SameSite=Lax so the cookie comes back on Google's top-level redirect to the callback.
     const cookie = `${OAUTH_COOKIE}=${state}.${verifier}; Path=/api/auth; HttpOnly; SameSite=Lax; Max-Age=600${secureCookies ? '; Secure' : ''}`;
-    redirect(res, authorizationUrl({ clientId: google.clientId, redirectUri: callbackUrl(req), state, challenge }), [cookie]);
+    redirect(res, authorizationUrl({ clientId: google.clientId, redirectUri: callbackUrl(req), state, challenge }), [cookie, failureCookie('')]);
   });
 
   route('GET', '/api/auth/google/callback', { public: true }, async ({ db, req, res, query }) => {
     const clearOauth = `${OAUTH_COOKIE}=; Path=/api/auth; HttpOnly; SameSite=Lax; Max-Age=0${secureCookies ? '; Secure' : ''}`;
-    const fail = (code) => redirect(res, `/?login_error=${code}`, [clearOauth]);
+    const fail = (code, email) => {
+      const diagnostic = email ? Buffer.from(JSON.stringify({ code, email, expiresAt: Date.now() + 120_000 })).toString('base64url') : '';
+      redirect(res, `/?login_error=${code}`, [clearOauth, failureCookie(diagnostic, email ? 120 : 0)]);
+    };
     if (!googleEnabled) return fail('not_configured');
     if (query.get('error')) return fail('cancelled');
 
@@ -291,10 +331,11 @@ export function createApp(dbOrPromise, {
     }
     const user = await db.one('SELECT * FROM users WHERE lower(email) = $1', [identity.email]);
     // Only emails that were granted access may enter. Once bound, the Google account id must match.
-    if (!user || (user.google_sub && user.google_sub !== identity.sub)) return fail('not_allowed');
+    if (!user) return fail('not_allowed', identity.email);
+    if (user.google_sub && user.google_sub !== identity.sub) return fail('account_mismatch', identity.email);
     await db.query(`UPDATE users SET google_sub = $1, last_login_at = now(),
       display_name = COALESCE(display_name, $2) WHERE id = $3`, [identity.sub, identity.name, user.id]);
-    await startSession(db, user, res, '/', [clearOauth]);
+    await startSession(db, user, res, '/', [clearOauth, failureCookie('')]);
   });
 
   // LOCAL DEVELOPMENT ONLY – never enabled on Vercel (see api/index.js).
@@ -312,6 +353,67 @@ export function createApp(dbOrPromise, {
   });
 
   route('GET', '/api/me', ({ user }) => ({ user }));
+
+  // ----- internal staff attention board -----
+  route('GET', '/api/attention', async ({ db }) => {
+    const week = attentionWeek();
+    const students = await db.query(`SELECT ${STUDENT_PUBLIC_COLS}, created_at FROM students WHERE active = true`);
+    const byStudent = new Map();
+    // Read only assessment fields, with no polling or per-pupil database round trips.
+    const rows = await db.query(`SELECT r.id, r.student_id, r.read_on, r.source, r.listener_type,
+      r.timed_words, r.timed_seconds, r.errors, r.text_id, r.comprehension
+      FROM readings r JOIN students s ON s.id = r.student_id
+      WHERE s.active = true AND r.read_on <= $1`, [week.today]);
+    for (const row of rows) {
+      if (!byStudent.has(row.student_id)) byStudent.set(row.student_id, []);
+      byStudent.get(row.student_id).push(row);
+    }
+    const items = await db.query(`SELECT a.*, COALESCE(u.display_name, u.email) AS updated_by_name
+      FROM attention_items a LEFT JOIN users u ON u.id = a.updated_by ORDER BY a.updated_at DESC, a.id DESC`);
+    return { week, students: students.map((s) => ({ ...s, signals: attentionSignals(s, byStudent.get(s.id) || [], week.today) })),
+      items: items.filter((a) => students.some((s) => s.id === a.student_id)) };
+  });
+
+  route('GET', '/api/students/(\\d+)/attention', async ({ db, params }) => {
+    const student = await loadStudent(db, params[0]);
+    const items = await db.query(`SELECT a.*, COALESCE(u.display_name, u.email) AS updated_by_name
+      FROM attention_items a LEFT JOIN users u ON u.id = a.updated_by
+      WHERE a.student_id = $1 ORDER BY a.updated_at DESC, a.id DESC`, [student.id]);
+    const history = await db.query(`SELECT h.*, COALESCE(u.display_name, u.email) AS changed_by_name
+      FROM attention_history h JOIN attention_items a ON a.id = h.item_id
+      LEFT JOIN users u ON u.id = h.changed_by WHERE a.student_id = $1 ORDER BY h.id DESC`, [student.id]);
+    return { items, history };
+  });
+
+  route('POST', '/api/students/(\\d+)/attention', async ({ db, params, body, user }) => {
+    const student = await loadStudent(db, params[0]);
+    if (!student.active) throw new HttpError(400, 'אפשר לפתוח מעקב רק לתלמיד/ה פעיל/ה');
+    const a = validateAttention(body);
+    const row = await db.one(`WITH added AS (
+      INSERT INTO attention_items (student_id, created_by, updated_by, ${ATTENTION_COLS.join(', ')})
+      VALUES ($1, $2, $2, ${ATTENTION_COLS.map((_, i) => `$${i + 3}`).join(', ')}) RETURNING *
+    ), logged AS (
+      INSERT INTO attention_history (item_id, snapshot, changed_by) SELECT id, to_jsonb(added), $2 FROM added RETURNING id
+    ) SELECT added.* FROM added, logged`, [student.id, user.id, ...ATTENTION_COLS.map((k) => a[k])]);
+    return { item: row };
+  });
+
+  route('PUT', '/api/attention/(\\d+)', async ({ db, params, body, user }) => {
+    const a = validateAttention(body);
+    const version = int(body.version, { min: 1, max: 1e9, name: 'גרסה' });
+    if (!version) throw new HttpError(400, 'חסרה גרסת המעקב; יש לרענן');
+    const row = await db.one(`WITH changed AS (
+      UPDATE attention_items SET ${ATTENTION_COLS.map((k, i) => `${k}=$${i + 1}`).join(', ')},
+        updated_by=$9, updated_at=now(), version=version+1 WHERE id=$10 AND version=$11 RETURNING *
+    ), logged AS (
+      INSERT INTO attention_history (item_id, snapshot, changed_by) SELECT id, to_jsonb(changed), $9 FROM changed RETURNING id
+    ) SELECT changed.* FROM changed, logged`, [...ATTENTION_COLS.map((k) => a[k]), user.id, Number(params[0]), version]);
+    if (!row) {
+      if (!(await db.one('SELECT id FROM attention_items WHERE id=$1', [Number(params[0])]))) throw new HttpError(404, 'המעקב לא נמצא');
+      throw new HttpError(409, 'המעקב עודכן בידי איש/אשת צוות. סגרו את הטופס ורעננו לפני עריכה נוספת');
+    }
+    return { item: row };
+  });
 
   // ----- students (staff only) -----
   route('GET', '/api/students', async ({ db }) => {

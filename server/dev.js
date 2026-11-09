@@ -11,6 +11,12 @@ const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const publicDir = path.join(root, 'public');
 const port = Number(process.env.PORT || 3000);
 
+// Injected only by this server; the production HTML stays unchanged.
+export function renderDevPage(html) {
+  return html.replace('<header class="topbar">', `<header class="topbar dev-topbar">
+    <div class="dev-banner" role="note">🚧 <span dir="ltr">DEV SERVER</span> · סביבת פיתוח — עובדים כאן על האפליקציה</div>`);
+}
+
 /** VAPID keys for local Web Push: from the environment, or generated once into data/vapid.json (git-ignored). */
 async function localVapidKeys() {
   if (process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY) {
@@ -56,6 +62,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       res.writeHead(404); return res.end('Not found');
     }
     res.writeHead(200, { 'Content-Type': types[path.extname(full)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
+    if (file === 'index.html') return res.end(renderDevPage(fs.readFileSync(full, 'utf8')));
     fs.createReadStream(full).pipe(res);
   }).listen(port, () => console.log(`http://localhost:${port}`));
 }
