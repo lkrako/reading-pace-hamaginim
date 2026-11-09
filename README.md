@@ -48,7 +48,7 @@
 
 ## פרסום ב-Vercel
 
-1. מעלים את הפרויקט ל-GitHub ומייבאים אותו ב-Vercel (**Add New → Project**). ההגדרות נמצאות ב-`vercel.json`.
+1. הפרויקט ב־GitHub: `lkrako/reading-pace-hamaginim`. פרויקט Vercel הקיים: `bekezev-hakriya`. פריסה מתבצעת **רק דרך GitHub Actions**; אין לפרוס מקומית, מהדשבורד או באמצעות deploy hook. הפריסה האוטומטית של Vercel דרך Git כבויה (`git.deploymentEnabled: false`).
 2. **מסד נתונים:** בפרויקט ב-Vercel נכנסים ל-**Storage → Create Database → Neon (Postgres)**, בוחרים אזור **Frankfurt** ומחברים לפרויקט. המשתנה `DATABASE_URL` יתווסף אוטומטית.
 3. **Google:** ב-[Google Cloud Console](https://console.cloud.google.com/apis/credentials):
    * **OAuth consent screen:** מגדירים User type **External**, שם האפליקציה ומייל. בסיום עוברים ל-**In production** (במצב Testing רק משתמשי בדיקה יוכלו להיכנס). הבקשה כוללת רק `email` ו-`profile`, ולכן לא נדרש אימות של Google.
@@ -65,7 +65,11 @@
    | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` | מפתחות לתזכורת הערב (נוצרים ב-`npx web-push generate-vapid-keys`) |
    | `CRON_SECRET` | מחרוזת אקראית ארוכה. Vercel Cron שולח אותה כדי להפעיל את התזכורת |
 
-5. עושים Redeploy ולוחצים על **"היכנס באמצעות Google"** עם `lkrako@gmail.com`.
+5. ב־GitHub → Settings → Secrets and variables → Actions מגדירים:
+   * Secret: `VERCEL_TOKEN` — טוקן CI עם גישה לפרויקט/לצוות המתאים. אין להשתמש בטוקן OAuth הזמני של הכניסה המקומית. כשמחליפים או מחדשים טוקן, מעדכנים כאן את הסוד.
+   * Variables: `VERCEL_ORG_ID` ו־`VERCEL_PROJECT_ID` — הערכים שבקובץ המקומי `.vercel/project.json`.
+6. דוחפים ל־`main` או מפעילים **Checks and deploy** מלשונית Actions על `main`. Pull requests מריצים בדיקות בלבד. ESLint רץ עם אפס אזהרות, והבדיקות רצות ב־Node 22 וב־Node 26 (גרסת הייצור). רק לאחר שכל העבודות מצליחות, ה־workflow מושך הגדרות, בונה ומפרסם את התוצר הבנוי ל־Vercel. לפני פרסום הוא מוודא שה־commit עדיין האחרון ב־`main`; אין ביטול אוטומטי של פריסה שכבר החלה. קישור לפריסה מופיע בסיכום הריצה.
+7. אחרי ריצת Actions מוצלחת פותחים את האתר ולוחצים על **"היכנס באמצעות Google"** עם `lkrako@gmail.com`.
 
 > הטבלאות במסד נוצרות אוטומטית בהפעלה הראשונה.
 
@@ -79,10 +83,10 @@
 ## פיתוח מקומי
 
 ```bash
-npm install
+npm ci
 npm run seed     # נתוני דוגמה + קישורי הורים לדוגמה
 npm run dev      # http://localhost:3000
-npm test         # בדיקות הרשאות
+npm run check    # ESLint וכל הבדיקות
 ```
 
 בלי `GOOGLE_CLIENT_ID`, השרת המקומי מאפשר כניסה בהקלדת מייל, ורק למיילים שיש להם הרשאה. האפשרות הזו לעולם לא פעילה ב-Vercel.

@@ -7,7 +7,7 @@ const $modal = document.getElementById('modal');
 const $modalBody = document.getElementById('modal-body');
 
 import {
-  STAFF_LISTENERS, FAMILY_LISTENERS, LEGACY_LISTENERS, isStaffListener, isFamilyListener, listenerLabel,
+  STAFF_LISTENERS, FAMILY_LISTENERS, LEGACY_LISTENERS, isStaffListener, listenerLabel,
   FLUENCY, COMPREHENSION, ENJOYMENT,
 } from '/scales.js';
 import { TIERS, computeAchievements, earnedIds, earnedCount, totalLevels, maxStreak } from '/achievements.js';
@@ -1598,7 +1598,7 @@ async function attentionView() {
 async function readTextFile(file) {
   const buf = await file.arrayBuffer();
   const utf8 = new TextDecoder('utf-8').decode(buf);
-  if (!utf8.includes('�')) return utf8.replace(/^﻿/, '');
+  if (!utf8.includes('�')) return utf8.replace(/^\uFEFF/, '');
   try { return new TextDecoder('windows-1255').decode(buf); } catch { return utf8; }
 }
 
