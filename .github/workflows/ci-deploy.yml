@@ -98,8 +98,11 @@ jobs:
         id: deploy
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VISIT_DOCS_CREDENTIALS: ${{ secrets.VISIT_DOCS_CREDENTIALS }}
         run: |
+          test -n "$VISIT_DOCS_CREDENTIALS" || { echo 'Missing VISIT_DOCS_CREDENTIALS secret'; exit 1; }
           vercel deploy --prebuilt --prod --token "$VERCEL_TOKEN" \
+            --env VISIT_DOCS_CREDENTIALS="$VISIT_DOCS_CREDENTIALS" \
             --meta githubCommitSha="$GITHUB_SHA" \
             --meta githubCommitRef=main \
             --meta githubActionsRunId="$GITHUB_RUN_ID" > deployment-url.txt

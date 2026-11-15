@@ -200,7 +200,7 @@ const ATTENTION_COLS = ['category', 'reason', 'priority', 'action', 'assignee', 
  */
 export function createApp(dbOrPromise, {
   secureCookies = false, ownerEmail = DEFAULT_OWNER_EMAIL, google, publicUrl, devLogin = false, fetchImpl,
-  push, cronSecret, pushSender,
+  push, cronSecret, pushSender, visitDocumentSync,
 } = {}) {
   ownerEmail = ownerEmail.trim().toLowerCase();
   const pushEnabled = !!(pushSender || (push?.publicKey && push?.privateKey));
@@ -613,6 +613,33 @@ export function createApp(dbOrPromise, {
   route('GET', '/api/family/([A-Za-z0-9_-]+)', { public: true }, async ({ db, req, params }) =>
     cardFor(db, await studentFromToken(db, req, params[0]), { forParent: true }));
 
+  // A browser posts only after successfully rendering the card. GETs and staff previews do not count.
+  route('POST', '/api/family/([A-Za-z0-9_-]+)/visits', { public: true }, async ({ db, req, params, body, user }) => {
+    const s = await studentFromToken(db, req, params[0]);
+    if (isStaff(user)) return { counted: false };
+    if (typeof body.visit_id !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(body.visit_id)) {
+      throw new HttpError(400, 'מזהה כניסה לא תקין');
+    }
+    const previous = await db.one('SELECT id FROM family_visits WHERE student_id = $1 AND visit_id = $2', [s.id, body.visit_id]);
+    if (!previous) {
+      const limiter = new RateLimiter(db, { prefix: 'visits', maxAttempts: 60, windowSeconds: 900 });
+      const key = `${s.id}:${clientIp(req)}`;
+      if (await limiter.isBlocked(key)) throw new HttpError(429, 'יותר מדי כניסות. נסו שוב מאוחר יותר');
+      await limiter.fail(key);
+      await db.query('INSERT INTO family_visits (student_id, visit_id) VALUES ($1, $2) ON CONFLICT DO NOTHING', [s.id, body.visit_id]);
+    }
+    // The database is the durable source. Google outages must not block the child's card.
+    let synced = false;
+    if (visitDocumentSync) {
+      try {
+        await visitDocumentSync(db);
+        synced = !!(await db.one('SELECT synced_at FROM family_visits WHERE student_id = $1 AND visit_id = $2', [s.id, body.visit_id]))?.synced_at;
+      }
+      catch { console.error('Visit document sync pending; will retry'); }
+    }
+    return { counted: true, synced };
+  });
+
   route('POST', '/api/family/([A-Za-z0-9_-]+)/readings', { public: true }, async ({ db, req, params, body }) => {
     const s = await studentFromToken(db, req, params[0]);
     const reading = await addReading(db, s.id, body, 'parent', null);
@@ -687,6 +714,10 @@ export function createApp(dbOrPromise, {
     const expected = `Bearer ${cronSecret}`;
     if (!cronSecret || given.length !== expected.length
       || !crypto.timingSafeEqual(Buffer.from(given), Buffer.from(expected))) throw new HttpError(401, 'אין הרשאה');
+    if (visitDocumentSync) {
+      try { await visitDocumentSync(db); }
+      catch { console.error('Visit document sync pending; will retry'); }
+    }
     if (!pushEnabled) return { sent: 0, skipped: 'push not configured' };
     return sendDailyReminders(db, await getSender());
   });

@@ -1,6 +1,7 @@
 // Vercel serverless function: every /api/* request is rewritten here (see vercel.json).
 import { createDb } from '../server/db.js';
 import { createApp } from '../server/app.js';
+import { createVisitDocumentSync } from '../server/visit-document.js';
 
 for (const name of ['DATABASE_URL', 'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET']) {
   if (!process.env[name]) console.error(`Missing environment variable: ${name}`);
@@ -21,6 +22,10 @@ const app = !process.env.DATABASE_URL
   devLogin: false, // never in production
   push: { publicKey: process.env.VAPID_PUBLIC_KEY, privateKey: process.env.VAPID_PRIVATE_KEY },
   cronSecret: process.env.CRON_SECRET,
+  visitDocumentSync: process.env.VISIT_DOCS_CREDENTIALS ? createVisitDocumentSync({
+    credentials: JSON.parse(process.env.VISIT_DOCS_CREDENTIALS),
+    publicUrl: process.env.PUBLIC_URL,
+  }) : undefined,
 });
 
 export default function handler(req, res) {

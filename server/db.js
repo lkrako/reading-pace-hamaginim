@@ -28,6 +28,17 @@ export const SCHEMA_FOR_TESTS = [
     created_at           TIMESTAMPTZ NOT NULL DEFAULT now()
   )`,
 
+  // A visit is posted by the rendered parent page, never by a GET/link preview.
+  `CREATE TABLE IF NOT EXISTS family_visits (
+    id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    student_id INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+    visit_id UUID NOT NULL,
+    visited_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    synced_at TIMESTAMPTZ,
+    UNIQUE (student_id, visit_id)
+  )`,
+  `CREATE INDEX IF NOT EXISTS family_visits_student_idx ON family_visits(student_id, id)`,
+
   // Internal staff follow-up. Kept separate from all parent-facing pupil fields.
   `CREATE TABLE IF NOT EXISTS attention_items (
     id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,

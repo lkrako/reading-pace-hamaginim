@@ -13,6 +13,7 @@ import {
 import { TIERS, computeAchievements, earnedIds, earnedCount, totalLevels, maxStreak } from '/achievements.js';
 import { tokenizeText, letterClusters, summarizeMarks } from '/text-tools.js';
 import { ATTENTION_CATEGORIES, ATTENTION_PRIORITIES, ATTENTION_STATUSES } from '/attention.js';
+import { createVisitReporter } from '/family-visits.js';
 
 /** Gendered Hebrew: g(student, 'קרא', 'קראה') → by the student's gender, or 'קרא/ה' when unknown. */
 const g = (st, m, f, both = `${m}/${f}`) => (st?.gender === 'f' ? f : st?.gender === 'm' ? m : both);
@@ -1127,6 +1128,18 @@ function reminderCard(st, apiBase) {
   return card;
 }
 
+const reportFamilyVisit = createVisitReporter((token, visit_id) =>
+  api('POST', `/api/family/${encodeURIComponent(token)}/visits`, { visit_id }));
+let visibleFamilyToken = null;
+function recordVisibleFamilyVisit(attempt = 0) {
+  if (!visibleFamilyToken || document.visibilityState !== 'visible') return;
+  reportFamilyVisit(visibleFamilyToken).catch(() => {
+    if (attempt < 2) setTimeout(() => recordVisibleFamilyVisit(attempt + 1), 5000);
+  });
+}
+window.addEventListener('online', () => recordVisibleFamilyVisit());
+document.addEventListener('visibilitychange', () => recordVisibleFamilyVisit());
+
 async function familyView(token, { celebrateAfter = false } = {}) {
   $nav.replaceChildren();
   document.body.classList.add('family');
@@ -1180,6 +1193,8 @@ async function familyView(token, { celebrateAfter = false } = {}) {
       readings.length ? [logList, showAll] : h('p', { class: 'empty' }, 'עוד אין רישומים. לוחצים על הכפתור למעלה ומתחילים! 🌱')),
     h('p', { class: 'muted small center' }, '🔒 הקישור הזה אישי ומיועד למשפחה בלבד. אין להעביר אותו לאחרים.'),
   );
+  visibleFamilyToken = token;
+  recordVisibleFamilyVisit();
   const unlocked = newlyUnlocked(achievements, newIds);
   // Tapping the evening reminder opens /p/<token>#add: go straight to the add-reading form.
   if (location.hash === '#add') { history.replaceState(null, '', location.pathname); add(); return; }
