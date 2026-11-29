@@ -186,7 +186,7 @@ const ATTENTION_COLS = ['category', 'reason', 'priority', 'action', 'assignee', 
 // ---------- app ----------
 
 /**
- * @param {Promise<object>|object} dbOrPromise  result of createDb()
+ * @param {Promise<object>|object|(() => Promise<object>|object)} dbOrPromise  result or factory of createDb()
  * @param {object} opts
  * @param {boolean} [opts.secureCookies]
  * @param {string}  [opts.ownerEmail]     the owner account (cannot be removed)
@@ -212,7 +212,7 @@ export function createApp(dbOrPromise, {
 
   let ready;
   const init = () => (ready ??= (async () => {
-    const db = await dbOrPromise;
+    const db = await (typeof dbOrPromise === 'function' ? dbOrPromise() : dbOrPromise);
     // Make sure the owner exists and is the only owner.
     await db.query(`INSERT INTO users (email, role) VALUES ($1, 'owner')
       ON CONFLICT ((lower(email))) DO UPDATE SET role = 'owner'`, [ownerEmail]);

@@ -13,8 +13,8 @@ const app = !process.env.DATABASE_URL
     res.writeHead(503, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
     res.end(JSON.stringify({ error: 'מסד הנתונים עדיין לא חובר' }));
   }
-  // Created once per warm instance and reused between requests.
-  : createApp(createDb(process.env.DATABASE_URL), {
+  // Created lazily on first request and retried if a transient cold-start connection fails.
+  : createApp(() => createDb(process.env.DATABASE_URL), {
   secureCookies: true,
   ownerEmail: process.env.OWNER_EMAIL || undefined,
   google: { clientId: process.env.GOOGLE_CLIENT_ID, clientSecret: process.env.GOOGLE_CLIENT_SECRET },
