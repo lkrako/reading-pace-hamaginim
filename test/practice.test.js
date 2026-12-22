@@ -1,0 +1,169 @@
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import { createDb } from '../server/db.js';
+import { createApp } from '../server/app.js';
+
+let server, base, db, teacher, kidA, kidB, tokenA, tokenB, readingId;
+
+before(async () => {
+  db = await createDb(undefined);
+  await db.query(`INSERT INTO users (email, display_name, role) VALUES ('teach@school.org', 'המורה דנה', 'teacher')`);
+  server = http.createServer(createApp(db, { devLogin: true })).listen(0);
+  base = `http://127.0.0.1:${server.address().port}`;
+
+  const loginRes = await call('POST', '/api/auth/dev', { body: { email: 'teach@school.org' } });
+  teacher = loginRes.headers.get('set-cookie').split(';')[0];
+
+  kidA = (await call('POST', '/api/students', { cookie: teacher, body: { first_name: 'מאיה', last_name: 'לוי', gender: 'f' } })).data.id;
+  kidB = (await call('POST', '/api/students', { cookie: teacher, body: { first_name: 'דניאל', last_name: 'כהן', gender: 'm' } })).data.id;
+  tokenA = (await call('GET', `/api/students/${kidA}/parent-link`, { cookie: teacher })).data.token;
+  tokenB = (await call('GET', `/api/students/${kidB}/parent-link`, { cookie: teacher })).data.token;
+
+  const textId = (await call('POST', '/api/texts', {
+    cookie: teacher,
+    body: { title: 'בַּגַּן', content: 'יוֹם אֶחָד דִּבֵּר הַיֶּלֶד עִם הַחֲבֵרִים שֶׁלּוֹ בַּגַּן.' },
+  })).data.id;
+
+  readingId = (await call('POST', `/api/students/${kidA}/readings`, {
+    cookie: teacher,
+    body: {
+      read_on: '2026-11-10', listener_type: 'homeroom', minutes: 5, text_id: textId,
+      timed_words: 8, timed_seconds: 60, errors: 3,
+      reading_marks: { end: null, marks: [{ t: 'w', i: 2 }, { t: 'v', i: 5, c: 2 }, { t: 'w', i: 7 }] },
+    },
+  })).data.reading.id;
+});
+
+after(async () => { server.close(); await db.close(); });
+
+async function call(method, path, { body, cookie } = {}) {
+  const res = await fetch(base + path, {
+    method,
+    headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...(cookie ? { Cookie: cookie } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  return { status: res.status, data: await res.json().catch(() => null), headers: res.headers };
+}
+
+let wordIds = [];
+
+test('anonymous users cannot manage practice words', async () => {
+  assert.equal((await call('POST', `/api/students/${kidA}/practice-words`, { body: { words: [{ word: 'חֲבֵרִים' }] } })).status, 401);
+  assert.equal((await call('POST', `/api/students/${kidA}/practice`, { body: { game_type: 'cards', results: [{ word_id: 1, correct: true }] } })).status, 401);
+});
+
+test('teacher sends 3-5 challenging words from a reading check; duplicates are skipped and validation enforces Hebrew', async () => {
+  const bad = await call('POST', `/api/students/${kidA}/practice-words`, {
+    cookie: teacher, body: { words: [{ word: 'hello' }] },
+  });
+  assert.equal(bad.status, 400);
+
+  const res = await call('POST', `/api/students/${kidA}/practice-words`, {
+    cookie: teacher,
+    body: {
+      reading_id: readingId,
+      words: [
+        { word: 'הַחֲבֵרִים', focus_cluster: 2, teacher_tip: 'לשים לב לסיומת ־ִים' },
+        { word: 'דִּבֵּר' },
+        { word: 'בַּגַּן' },
+        { word: 'בַּגַּן' }, // duplicate in same request
+      ],
+    },
+  });
+  assert.equal(res.status, 200);
+  assert.equal(res.data.added_count, 3);
+  assert.equal(res.data.practice.words.length, 3);
+  wordIds = res.data.practice.words.map((w) => w.id);
+});
+
+test('parent card receives curated practice words without leaking reading_id, staff creator, or reading_marks', async () => {
+  const fam = await call('GET', `/api/family/${tokenA}`);
+  assert.equal(fam.status, 200);
+  assert.equal(fam.data.practice.words.length, 3);
+  assert.equal(fam.data.practice.stats.points, 0);
+  for (const w of fam.data.practice.words) {
+    assert.equal(w.reading_id, undefined);
+    assert.equal(w.created_by_name, undefined);
+  }
+  assert.equal(fam.data.readings[0].reading_marks, undefined);
+});
+
+test('student earns points and mastery stars across flashcards and games; cross-student submission is blocked', async () => {
+  // Kid B cannot submit practice for Kid A's word IDs.
+  const cross = await call('POST', `/api/family/${tokenB}/practice`, {
+    body: { game_type: 'cards', results: [{ word_id: wordIds[0], correct: true }] },
+  });
+  assert.equal(cross.status, 404);
+
+  // Cards: 3 words * 5 pts = 15 pts; mastery becomes 1.
+  const cards = await call('POST', `/api/family/${tokenA}/practice`, {
+    body: {
+      game_type: 'cards',
+      results: [
+        ...wordIds.map((id) => ({ word_id: id, correct: true })),
+        { word_id: wordIds[0], correct: true }, // duplicate in same submission does not farm points
+      ],
+    },
+  });
+  assert.equal(cards.status, 200);
+  assert.equal(cards.data.points_earned, 15);
+  assert.equal(cards.data.practice.stats.points, 15);
+  assert.ok(cards.data.practice.words.every((w) => w.mastery === 1 && w.practice_count === 1));
+
+  // Word Builder: 3 words * (15 + 5 first_try) + 15 perfect bonus = 75 pts; mastery -> 2.
+  const builder = await call('POST', `/api/family/${tokenA}/practice`, {
+    body: {
+      game_type: 'builder',
+      results: wordIds.map((id) => ({ word_id: id, correct: true, first_try: true })),
+    },
+  });
+  assert.equal(builder.status, 200);
+  assert.equal(builder.data.points_earned, 75);
+  assert.equal(builder.data.bonus, 15);
+  assert.equal(builder.data.practice.stats.points, 90);
+  assert.ok(builder.data.practice.words.every((w) => w.mastery === 2));
+
+  // Staff can also run a practice session directly with the student (e.g. right after reading).
+  const patterns = await call('POST', `/api/students/${kidA}/practice`, {
+    cookie: teacher,
+    body: {
+      game_type: 'patterns',
+      results: wordIds.map((id) => ({ word_id: id, correct: true })),
+    },
+  });
+  assert.equal(patterns.status, 200);
+  assert.equal(patterns.data.points_earned, 75); // 3 * 20 + 15 bonus
+  assert.equal(patterns.data.practice.stats.points, 165);
+  assert.ok(patterns.data.practice.words.every((w) => w.mastery === 3));
+  assert.equal(patterns.data.practice.stats.mastered_count, 3);
+});
+
+test('teacher can mark mastered, replace active deck, and delete words; archived words stay hidden from parents', async () => {
+  const upd = await call('PUT', `/api/practice-words/${wordIds[0]}`, {
+    cookie: teacher, body: { status: 'mastered', teacher_tip: 'אלופה!' },
+  });
+  assert.equal(upd.status, 200);
+  assert.equal(upd.data.word.status, 'mastered');
+
+  // Replace active words with a fresh set.
+  const replaced = await call('POST', `/api/students/${kidA}/practice-words`, {
+    cookie: teacher,
+    body: {
+      replace_active: true,
+      words: [{ word: 'מִשְׁפָּחָה' }, { word: 'שֻׁלְחָנוֹת' }, { word: 'לִקְרוֹא' }],
+    },
+  });
+  assert.equal(replaced.status, 200);
+  const activeWords = replaced.data.practice.words.filter((w) => w.status === 'active');
+  assert.equal(activeWords.length, 3);
+  assert.deepEqual(activeWords.map((w) => w.word).sort(), ['לִקְרוֹא', 'מִשְׁפָּחָה', 'שֻׁלְחָנוֹת'].sort());
+
+  // Parent only sees active + mastered (archived words from the previous active set are hidden).
+  const fam = await call('GET', `/api/family/${tokenA}`);
+  assert.ok(fam.data.practice.words.every((w) => w.status === 'active' || w.status === 'mastered'));
+  assert.equal(fam.data.practice.words.filter((w) => w.status === 'active').length, 3);
+
+  const del = await call('DELETE', `/api/practice-words/${activeWords[0].id}`, { cookie: teacher });
+  assert.equal(del.status, 200);
+});

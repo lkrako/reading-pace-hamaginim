@@ -143,6 +143,37 @@ export const SCHEMA_FOR_TESTS = [
     UNIQUE (student_id, endpoint)
   )`,
 
+  // Personalized challenging words sent by staff to a student's card for playful decoding & affix practice.
+  `CREATE TABLE IF NOT EXISTS practice_words (
+    id                INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    student_id        INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+    reading_id        INTEGER REFERENCES readings(id) ON DELETE SET NULL,
+    word              TEXT NOT NULL,
+    focus_cluster     INTEGER,
+    syllables         TEXT,
+    teacher_tip       TEXT,
+    status            TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','mastered','archived')),
+    mastery           INTEGER NOT NULL DEFAULT 0 CHECK (mastery >= 0 AND mastery <= 3),
+    practice_count    INTEGER NOT NULL DEFAULT 0,
+    last_practiced_at TIMESTAMPTZ,
+    created_by        INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at        TIMESTAMPTZ NOT NULL DEFAULT now()
+  )`,
+  `CREATE INDEX IF NOT EXISTS practice_words_student_idx ON practice_words (student_id, status, id DESC)`,
+
+  `CREATE TABLE IF NOT EXISTS practice_sessions (
+    id            INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    student_id    INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+    game_type     TEXT NOT NULL CHECK (game_type IN ('cards','builder','patterns','flash')),
+    points        INTEGER NOT NULL CHECK (points >= 0 AND points <= 500),
+    correct_count INTEGER NOT NULL DEFAULT 0,
+    total_count   INTEGER NOT NULL DEFAULT 0,
+    word_ids      TEXT,
+    played_on     TEXT NOT NULL CHECK (played_on ~ '^\\d{4}-\\d{2}-\\d{2}$'),
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+  )`,
+  `CREATE INDEX IF NOT EXISTS practice_sessions_student_idx ON practice_sessions (student_id, id DESC)`,
+
   `CREATE TABLE IF NOT EXISTS migrations (name TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())`,
 
   // v2: finer rating scales (fluency/comprehension 1-4 → 1-6, "how was it" 1-3 → 1-5) and split listener types.

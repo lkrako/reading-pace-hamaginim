@@ -14,6 +14,8 @@ import { TIERS, computeAchievements, earnedIds, earnedCount, totalLevels, maxStr
 import { tokenizeText, letterClusters, summarizeMarks } from '/text-tools.js';
 import { ATTENTION_CATEGORIES, ATTENTION_PRIORITIES, ATTENTION_STATUSES } from '/attention.js';
 import { createVisitReporter } from '/family-visits.js';
+import { analyzeWord } from '/hebrew-words.js';
+import { practiceStationCard, openPracticeStudio, openWordPickerModal, starsBar, rankBanner } from '/word-practice.js';
 
 /** Gendered Hebrew: g(student, 'קרא', 'קראה') → by the student's gender, or 'קרא/ה' when unknown. */
 const g = (st, m, f, both = `${m}/${f}`) => (st?.gender === 'f' ? f : st?.gender === 'm' ? m : both);
@@ -203,7 +205,7 @@ function chartsSection(stats) {
 }
 
 /** opts.preview: show only the newest N rows, with a button to expand the rest (readings arrive newest first). */
-function readingsTable(readings, { canEdit, onEdit, onDelete, showWho, preview }) {
+function readingsTable(readings, { canEdit, onEdit, onDelete, onPickWords, showWho, preview }) {
   if (!readings.length) return h('p', { class: 'empty' }, 'עדיין אין רישומי קריאה. זה הזמן להתחיל! 📚');
   const table = h('div', { class: 'table-wrap' }, h('table', {},
     h('thead', {}, h('tr', {},
@@ -215,7 +217,9 @@ function readingsTable(readings, { canEdit, onEdit, onDelete, showWho, preview }
       h('td', {}, listenerLabel(r.listener_type), r.listener_name ? h('div', { class: 'muted small' }, r.listener_name) : null),
       h('td', {}, r.minutes),
       h('td', {}, r.book_title || '—', r.pages ? h('div', { class: 'muted small' }, `${r.pages} עמ׳`) : null,
-        r.text_id && r.reading_marks ? h('button', { class: 'link small', onclick: () => reviewReading(r).catch((e) => toast(e.message)) }, '📄 צפייה בסימונים') : null),
+        r.text_id && r.reading_marks ? h('div', { class: 'row' },
+          h('button', { class: 'link small', onclick: () => reviewReading(r, { onPickWords }).catch((e) => toast(e.message)) }, '📄 צפייה בסימונים'),
+          onPickWords ? h('button', { class: 'link small', onclick: () => onPickWords(r) }, '✨ מילים לאימון') : null) : null),
       h('td', {}, r.wcpm != null
         ? [h('strong', {}, r.wcpm), h('div', { class: 'muted small' }, `${r.timed_words} מילים · ${r.errors ?? 0} שגיאות`)]
         : '—'),
@@ -430,7 +434,7 @@ function textMarker(text, state, { onChange, readOnly = false } = {}) {
 }
 
 /** Modal to review the marks saved on a reading (staff). */
-async function reviewReading(r) {
+async function reviewReading(r, { onPickWords } = {}) {
   const { text } = await api('GET', `/api/texts/${r.text_id}`);
   let state = { end: null, marks: [] };
   try { state = JSON.parse(r.reading_marks) || state; } catch { /* ignore */ }
@@ -441,7 +445,11 @@ async function reviewReading(r) {
       (r.wcpm != null ? ` · ${r.wcpm} מילים נכונות בדקה` : '')),
     marksLegend(sum.counts),
     textMarker(text.content, state, { readOnly: true }),
-    h('button', { onclick: closeModal }, 'סגירה')));
+    h('div', { class: 'row spread' },
+      onPickWords && sum.errors > 0
+        ? h('button', { class: 'primary', onclick: () => onPickWords(r, text) }, '✨ בחירת מילים לאימון מהבדיקה')
+        : h('span'),
+      h('button', { onclick: closeModal }, 'סגירה'))));
 }
 
 function marksLegend(counts) {
@@ -1149,7 +1157,7 @@ async function familyView(token, { celebrateAfter = false } = {}) {
     $app.replaceChildren(h('div', { class: 'card login' }, h('h1', {}, 'הקישור אינו זמין'), h('p', {}, e.message)));
     return;
   }
-  const { student: st, readings, stats } = data;
+  const { student: st, readings, stats, practice } = data;
   familyToken = token;
   document.title = `הכרטיס של ${st.first_name} – בקצב הקריאה`;
   const achievements = computeAchievements(readings, st, stats);
@@ -1163,6 +1171,26 @@ async function familyView(token, { celebrateAfter = false } = {}) {
     try { await api('DELETE', `${api$}/readings/${r.id}`); toast('נמחק'); familyView(token); }
     catch (e) { toast(e.message); }
   };
+
+  let currentPractice = practice;
+  const practiceMount = h('div');
+  const renderPractice = () => {
+    const card = practiceStationCard({
+      student: st,
+      practice: currentPractice,
+      onStart: (game, wordId) => openPracticeStudio({
+        student: st,
+        practice: currentPractice,
+        initialGame: game,
+        initialWordId: wordId,
+        submitPractice: (body) => api('POST', `${api$}/practice`, body),
+        onUpdated: (nextPractice) => { currentPractice = nextPractice; renderPractice(); },
+        openModal, closeModal, toast,
+      }),
+    });
+    practiceMount.replaceChildren(...(card ? [card] : []));
+  };
+  renderPractice();
 
   const LOG_PREVIEW = 6;
   const logList = h('ul', { class: 'log' }, readings.slice(0, LOG_PREVIEW).map((r) => readingItem(r, { onDelete })));
@@ -1183,6 +1211,7 @@ async function familyView(token, { celebrateAfter = false } = {}) {
       h('h1', {}, `כרטיס הקריאה של ${st.first_name}`),
       h('p', { class: 'encourage' }, encouragement(st, stats))),
     weekCard(st, stats, readings),
+    practiceMount,
     reminderCard(st, api$),
     funFacts(st, stats, readings),
     paceJourney(st, stats),
@@ -1416,17 +1445,97 @@ function parentLinkSection(st) {
   return h('section', { class: 'card' }, h('h2', {}, 'קישור אישי להורים'), body);
 }
 
-async function studentView(id, { prevEarned = null } = {}) {
-  const [{ student: st, readings, stats }, attention] = await Promise.all([
+function studentPracticeSection(st, readings, practice, { onOpenPicker, onStartPractice, onReload }) {
+  const words = practice?.words || [];
+  const active = words.filter((w) => w.status === 'active');
+  const mastered = words.filter((w) => w.status === 'mastered');
+  const stats = practice?.stats || { points: 0, sessions: 0 };
+
+  const wordRow = (w) => {
+    const info = analyzeWord(w.word, { customSyllables: w.syllables, focusCluster: w.focus_cluster, teacherTip: w.teacher_tip });
+    return h('div', { class: `pw-staff-word${w.status === 'mastered' ? ' is-mastered' : ''}` },
+      h('div', { class: 'pw-staff-word-main' },
+        h('div', { class: 'row' },
+          h('span', { class: 'pw-staff-word-text', dir: 'rtl' }, w.word),
+          starsBar(w.mastery),
+          w.status === 'mastered' ? h('span', { class: 'badge ok' }, 'נלמד') : null),
+        h('div', { class: 'small muted' }, `${info.syllables.join(' · ')} · ${info.primaryRule.label}`),
+        w.teacher_tip ? h('div', { class: 'small pw-staff-tip' }, `📝 ${w.teacher_tip}`) : null,
+        h('div', { class: 'small muted' }, w.practice_count ? `תורגל ${w.practice_count} פעמים` : 'עוד לא תורגל')),
+      h('div', { class: 'row' },
+        w.status === 'active'
+          ? h('button', {
+            class: 'link',
+            onclick: async () => { await api('PUT', `/api/practice-words/${w.id}`, { status: 'mastered' }); toast('סומן כשליטה 🏆'); onReload(); },
+          }, '✓ שליטה')
+          : h('button', {
+            class: 'link',
+            onclick: async () => { await api('PUT', `/api/practice-words/${w.id}`, { status: 'active' }); toast('הוחזר לאימון'); onReload(); },
+          }, 'החזרה לאימון'),
+        h('button', {
+          class: 'link danger',
+          onclick: async () => {
+            if (!(await confirmDialog(`להסיר את "${w.word}" ממילות האימון?`, 'הסרה'))) return;
+            await api('DELETE', `/api/practice-words/${w.id}`); toast('הוסר'); onReload();
+          },
+        }, 'הסרה')));
+  };
+
+  return h('section', { class: 'card pw-staff-card' },
+    h('div', { class: 'row spread' },
+      h('div', {},
+        h('h2', {}, '✨ מילים לאימון אישי'),
+        h('p', { class: 'muted small' }, 'בוחרים 3–5 מילים מאתגרות מבדיקת קריאה ושולחים לכרטיס התלמיד/ה עם כרטיסיות מנוקדות ו-4 משחקי תבניות ומוספיות.')),
+      h('div', { class: 'row' },
+        active.length ? h('button', { class: 'primary', onclick: () => onStartPractice('cards') }, '🎮 תרגול עכשיו עם התלמיד/ה') : null,
+        h('button', { onclick: () => onOpenPicker(null, null) }, '+ בחירת מילים לאימון'))),
+    (stats.points > 0 || stats.sessions > 0) ? h('div', { class: 'pw-staff-rank' },
+      rankBanner(stats.points, st.gender),
+      h('div', { class: 'small muted' }, `${stats.sessions} סבבי תרגול הושלמו${stats.last_played_on ? ` · אימון אחרון: ${fmtDate(stats.last_played_on)}` : ''}`)) : null,
+    active.length
+      ? h('div', { class: 'pw-staff-list' }, active.map(wordRow))
+      : h('p', { class: 'muted small empty-inline' }, 'עוד לא נשלחו מילים לאימון. לחצו "+ בחירת מילים לאימון" כדי לבחור מילים מבדיקת קריאה או להוסיף ידנית.'),
+    mastered.length ? h('details', { class: 'pw-mastered-shelf' },
+      h('summary', {}, `🏆 מילים שסומנו בשליטה (${mastered.length})`),
+      h('div', { class: 'pw-staff-list' }, mastered.map(wordRow))) : null);
+}
+
+async function studentView(id, { prevEarned = null, promptReading = null } = {}) {
+  const [{ student: st, readings, stats, practice }, attention] = await Promise.all([
     api('GET', `/api/students/${id}`), api('GET', `/api/students/${id}/attention`),
   ]);
   const achievements = computeAchievements(readings, st, stats);
   const earned = earnedIds(achievements);
   // After saving a reading: reload and announce any sticker/level it unlocked.
-  const reload = () => studentView(id, { prevEarned: earned });
+  const reload = (extra = {}) => studentView(id, { prevEarned: earned, ...extra });
+  const openPicker = (reading = null, text = null) => openWordPickerModal({
+    student: st,
+    readings,
+    initialReading: reading,
+    initialText: text,
+    existingWords: practice?.words || [],
+    api, openModal, closeModal, toast,
+    onSaved: () => studentView(id),
+  });
+  const startPractice = (game = 'cards') => openPracticeStudio({
+    student: st,
+    practice,
+    initialGame: game,
+    submitPractice: (body) => api('POST', `/api/students/${id}/practice`, body),
+    onUpdated: () => studentView(id),
+    openModal, closeModal, toast,
+  });
   const add = () => readingForm({
     title: `רישום קריאה – ${fullName(st)}`,
-    onSave: async (d) => { await api('POST', `/api/students/${id}/readings`, d); toast('נשמר'); reload(); },
+    onSave: async (d) => {
+      const { reading: saved } = await api('POST', `/api/students/${id}/readings`, d);
+      toast('נשמר');
+      let hasMarks = false;
+      if (saved?.text_id && saved?.reading_marks) {
+        try { hasMarks = (JSON.parse(saved.reading_marks)?.marks?.length || 0) > 0; } catch { /* ignore */ }
+      }
+      reload(hasMarks ? { promptReading: saved } : {});
+    },
   });
   $app.replaceChildren(
     h('p', {}, h('a', { href: '#/' }, '→ חזרה לכל התלמידים')),
@@ -1441,6 +1550,7 @@ async function studentView(id, { prevEarned = null } = {}) {
           h('button', { onclick: () => studentForm(st, reload) }, 'עריכת פרטים'),
           h('button', { class: 'primary', onclick: add }, '+ רישום קריאה')))),
     statTiles(stats),
+    studentPracticeSection(st, readings, practice, { onOpenPicker: openPicker, onStartPractice: startPractice, onReload: () => studentView(id) }),
     chartsSection(stats),
     h('section', { class: 'card' },
       h('div', { class: 'row spread' }, h('h2', {}, 'יומן קריאה'),
@@ -1449,6 +1559,7 @@ async function studentView(id, { prevEarned = null } = {}) {
         showWho: true,
         preview: 2,
         canEdit: () => true,
+        onPickWords: (r, text) => openPicker(r, text),
         onEdit: (r) => readingForm({
           title: 'עריכת רישום', initial: r,
           onSave: async (d) => { await api('PUT', `/api/readings/${r.id}`, d); toast('עודכן'); reload(); },
@@ -1462,7 +1573,16 @@ async function studentView(id, { prevEarned = null } = {}) {
     studentAttention(st, attention, reload),
     parentLinkSection(st),
   );
-  if (prevEarned) newStickersModal(st, newlyUnlocked(achievements, earned.filter((x) => !prevEarned.includes(x))));
+  const unlocked = prevEarned ? newlyUnlocked(achievements, earned.filter((x) => !prevEarned.includes(x))) : [];
+  if (unlocked.length) newStickersModal(st, unlocked);
+  else if (promptReading) {
+    openModal(h('div', { class: 'grid' },
+      h('h2', {}, '✨ לשלוח מילים לאימון מהבדיקה?'),
+      h('p', {}, `בבדיקת הקריאה של ${st.first_name} סומנו מילים או תנועות מאתגרות. רוצה לבחור עכשיו 3–5 מילים לאימון לכרטיס של ${st.first_name}?`),
+      h('div', { class: 'row' },
+        h('button', { class: 'primary', onclick: () => openPicker(promptReading) }, '✨ בחירת מילים לאימון'),
+        h('button', { onclick: closeModal }, 'לא עכשיו'))));
+  }
 }
 
 // ---------- internal staff follow-up ----------

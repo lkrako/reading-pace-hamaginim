@@ -183,6 +183,41 @@ function validateAttention(b) {
 }
 const ATTENTION_COLS = ['category', 'reason', 'priority', 'action', 'assignee', 'review_on', 'status', 'outcome'];
 
+const PRACTICE_GAMES = new Set(['cards', 'builder', 'patterns', 'flash']);
+const PRACTICE_STATUSES = new Set(['active', 'mastered', 'archived']);
+const israelToday = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jerusalem' }).format(new Date());
+
+function validateSyllables(v) {
+  if (v === undefined || v === null || v === '') return null;
+  let arr = v;
+  if (typeof v === 'string') {
+    try { arr = JSON.parse(v); } catch { arr = v.split(/[·\-/|]+/); }
+  }
+  if (!Array.isArray(arr)) throw new HttpError(400, 'פירוק הברות לא תקין');
+  const cleaned = arr.map((s) => str(s, 30)).filter(Boolean);
+  if (!cleaned.length || cleaned.length > 12) throw new HttpError(400, 'פירוק הברות לא תקין');
+  return JSON.stringify(cleaned);
+}
+
+function validatePracticeWord(item) {
+  const word = str(item?.word, 60);
+  if (!word || !/[\u05D0-\u05EA]/.test(word)) throw new HttpError(400, 'יש להזין מילה בעברית לאימון');
+  return {
+    word,
+    focus_cluster: int(item?.focus_cluster, { min: 0, max: 60, name: 'מיקום אות' }),
+    syllables: validateSyllables(item?.syllables),
+    teacher_tip: str(item?.teacher_tip, 240),
+  };
+}
+
+function parseSyllables(raw) {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : null;
+  } catch { return null; }
+}
+
 // ---------- app ----------
 
 /**
@@ -235,6 +270,118 @@ export function createApp(dbOrPromise, {
     return s;
   }
 
+  async function practiceFor(db, studentId, { forParent }) {
+    const wordsRaw = await db.query(
+      `SELECT w.*, COALESCE(u.display_name, u.email) AS created_by_name
+       FROM practice_words w LEFT JOIN users u ON u.id = w.created_by
+       WHERE w.student_id = $1 AND w.status IN ('active', 'mastered')
+       ORDER BY CASE w.status WHEN 'active' THEN 0 ELSE 1 END, w.id DESC`,
+      [studentId],
+    );
+    const words = wordsRaw.map((w) => {
+      const item = {
+        id: w.id,
+        word: w.word,
+        focus_cluster: w.focus_cluster,
+        syllables: parseSyllables(w.syllables),
+        teacher_tip: w.teacher_tip,
+        status: w.status,
+        mastery: w.mastery,
+        practice_count: w.practice_count,
+        last_practiced_at: w.last_practiced_at,
+        created_at: w.created_at,
+      };
+      if (!forParent) {
+        item.reading_id = w.reading_id;
+        item.created_by_name = w.created_by_name;
+      }
+      return item;
+    });
+    const agg = await db.one(
+      `SELECT COALESCE(SUM(points), 0)::int AS points,
+              COUNT(*)::int AS sessions,
+              MAX(played_on) AS last_played_on
+       FROM practice_sessions WHERE student_id = $1`,
+      [studentId],
+    );
+    const activeCount = words.filter((w) => w.status === 'active').length;
+    const masteredCount = words.filter((w) => w.status === 'mastered' || w.mastery >= 3).length;
+    return {
+      words,
+      stats: {
+        points: agg?.points ?? 0,
+        sessions: agg?.sessions ?? 0,
+        last_played_on: agg?.last_played_on ?? null,
+        active_count: activeCount,
+        mastered_count: masteredCount,
+      },
+    };
+  }
+
+  async function recordPractice(db, studentId, body) {
+    const gameType = str(body?.game_type, 20);
+    if (!gameType || !PRACTICE_GAMES.has(gameType)) throw new HttpError(400, 'סוג משחק לא תקין');
+    const playedOn = body?.played_on && isDate(String(body.played_on)) ? String(body.played_on) : israelToday();
+    if (!Array.isArray(body?.results) || !body.results.length || body.results.length > 20) {
+      throw new HttpError(400, 'חסרות תוצאות תרגול');
+    }
+    const ownedRows = await db.query(
+      `SELECT id, mastery FROM practice_words WHERE student_id = $1 AND status IN ('active', 'mastered')`,
+      [studentId],
+    );
+    const owned = new Map(ownedRows.map((r) => [r.id, r]));
+    const dedup = new Map();
+    for (const entry of body.results) {
+      const wid = int(entry?.word_id, { min: 1, max: 1e9, name: 'מילה' });
+      if (!wid || !owned.has(wid)) throw new HttpError(404, 'מילת האימון לא נמצאה');
+      const prev = dedup.get(wid);
+      const correct = !!entry.correct;
+      const firstTry = !!entry.first_try;
+      if (!prev || (correct && !prev.correct)) dedup.set(wid, { word_id: wid, correct, first_try: firstTry });
+    }
+    const entries = [...dedup.values()];
+    if (!entries.length) throw new HttpError(400, 'חסרות תוצאות תרגול');
+
+    let points = 0;
+    let correctCount = 0;
+    for (const e of entries) {
+      if (!e.correct) continue;
+      correctCount++;
+      if (gameType === 'cards') points += 5;
+      else if (gameType === 'builder') points += 15 + (e.first_try ? 5 : 0);
+      else if (gameType === 'patterns') points += 20;
+      else if (gameType === 'flash') points += 20;
+    }
+    const bonus = gameType !== 'cards' && correctCount >= 3 && correctCount === entries.length ? 15 : 0;
+    points = Math.min(500, points + bonus);
+
+    for (const e of entries) {
+      if (!e.correct) continue;
+      if (gameType === 'cards') {
+        await db.query(
+          `UPDATE practice_words
+           SET practice_count = practice_count + 1, mastery = GREATEST(mastery, 1), last_practiced_at = now()
+           WHERE id = $1 AND student_id = $2`,
+          [e.word_id, studentId],
+        );
+      } else {
+        await db.query(
+          `UPDATE practice_words
+           SET practice_count = practice_count + 1, mastery = LEAST(3, mastery + 1), last_practiced_at = now()
+           WHERE id = $1 AND student_id = $2`,
+          [e.word_id, studentId],
+        );
+      }
+    }
+
+    const session = await db.one(
+      `INSERT INTO practice_sessions (student_id, game_type, points, correct_count, total_count, word_ids, played_on)
+       VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
+      [studentId, gameType, points, correctCount, entries.length, JSON.stringify(entries.map((e) => e.word_id)), playedOn],
+    );
+    return { session, points_earned: points, bonus };
+  }
+
   async function cardFor(db, student, { forParent }) {
     const rows = await db.query(`
       SELECT r.*, u.display_name AS created_by_name
@@ -252,7 +399,8 @@ export function createApp(dbOrPromise, {
         delete r.reading_marks; delete r.text_id;
       }
     }
-    return { student: s, readings, stats: computeStats(readings, student) };
+    const practice = await practiceFor(db, student.id, { forParent });
+    return { student: s, readings, stats: computeStats(readings, student), practice };
   }
 
   async function checkText(db, r) {
@@ -494,6 +642,71 @@ export function createApp(dbOrPromise, {
     return { ok: true };
   });
 
+  // ----- personalized practice words (staff manages; student/staff can practice) -----
+  route('POST', '/api/students/(\\d+)/practice-words', async ({ db, params, body, user }) => {
+    const student = await loadStudent(db, params[0]);
+    if (!Array.isArray(body.words) || !body.words.length || body.words.length > 10) {
+      throw new HttpError(400, 'יש לבחור בין מילה אחת ל-10 מילים לאימון');
+    }
+    let readingId = int(body.reading_id, { min: 1, max: 1e9, name: 'בדיקת קריאה' });
+    if (readingId) {
+      const r = await db.one('SELECT id FROM readings WHERE id = $1 AND student_id = $2', [readingId, student.id]);
+      if (!r) throw new HttpError(400, 'בדיקת הקריאה לא נמצאה');
+    }
+    const items = body.words.map(validatePracticeWord);
+    if (body.replace_active) {
+      await db.query(`UPDATE practice_words SET status = 'archived' WHERE student_id = $1 AND status = 'active'`, [student.id]);
+    }
+    const existingActive = await db.query(
+      `SELECT id, word FROM practice_words WHERE student_id = $1 AND status = 'active'`,
+      [student.id],
+    );
+    const existingSet = new Set(existingActive.map((w) => w.word));
+    const added = [];
+    for (const item of items) {
+      if (existingSet.has(item.word)) continue;
+      existingSet.add(item.word);
+      const row = await db.one(
+        `INSERT INTO practice_words (student_id, reading_id, word, focus_cluster, syllables, teacher_tip, created_by)
+         VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
+        [student.id, readingId, item.word, item.focus_cluster, item.syllables, item.teacher_tip, user.id],
+      );
+      added.push(row);
+    }
+    return { added_count: added.length, practice: await practiceFor(db, student.id, { forParent: false }) };
+  });
+
+  route('PUT', '/api/practice-words/(\\d+)', async ({ db, params, body }) => {
+    const cur = await db.one('SELECT * FROM practice_words WHERE id = $1', [Number(params[0])]);
+    if (!cur) throw new HttpError(404, 'מילת האימון לא נמצאה');
+    const word = body.word === undefined ? cur.word : validatePracticeWord({ word: body.word }).word;
+    const status = body.status === undefined ? cur.status : str(body.status, 20);
+    if (!PRACTICE_STATUSES.has(status)) throw new HttpError(400, 'מצב מילה לא תקין');
+    const focusCluster = body.focus_cluster === undefined ? cur.focus_cluster : int(body.focus_cluster, { min: 0, max: 60, name: 'מיקום אות' });
+    const syllables = body.syllables === undefined ? cur.syllables : validateSyllables(body.syllables);
+    const teacherTip = body.teacher_tip === undefined ? cur.teacher_tip : str(body.teacher_tip, 240);
+    const mastery = status === 'mastered' ? 3 : cur.mastery;
+    const row = await db.one(
+      `UPDATE practice_words SET word=$1, status=$2, focus_cluster=$3, syllables=$4, teacher_tip=$5, mastery=$6
+       WHERE id=$7 RETURNING *`,
+      [word, status, focusCluster, syllables, teacherTip, mastery, cur.id],
+    );
+    return { word: { ...row, syllables: parseSyllables(row.syllables) } };
+  });
+
+  route('DELETE', '/api/practice-words/(\\d+)', async ({ db, params }) => {
+    const cur = await db.one('SELECT id FROM practice_words WHERE id = $1', [Number(params[0])]);
+    if (!cur) throw new HttpError(404, 'מילת האימון לא נמצאה');
+    await db.query('DELETE FROM practice_words WHERE id = $1', [cur.id]);
+    return { ok: true };
+  });
+
+  route('POST', '/api/students/(\\d+)/practice', async ({ db, params, body }) => {
+    const student = await loadStudent(db, params[0]);
+    const outcome = await recordPractice(db, student.id, body);
+    return { ...outcome, practice: await practiceFor(db, student.id, { forParent: false }) };
+  });
+
   // ----- text library (school staff) -----
   const countWords = (t) => t.replace(/\u05BE/g, ' ').split(/\s+/)
     .filter((w) => /[\u05D0-\u05EA0-9A-Za-z]/.test(w)).length;
@@ -654,6 +867,17 @@ export function createApp(dbOrPromise, {
     if (!r || r.student_id !== s.id || r.source !== 'parent') throw new HttpError(404, 'הרישום לא נמצא');
     await db.query('DELETE FROM readings WHERE id = $1', [r.id]);
     return { ok: true };
+  });
+
+  // Student practice submission from the parent/student card.
+  route('POST', '/api/family/([A-Za-z0-9_-]+)/practice', { public: true }, async ({ db, req, params, body }) => {
+    const s = await studentFromToken(db, req, params[0]);
+    const limiter = new RateLimiter(db, { prefix: 'practice', maxAttempts: 60, windowSeconds: 900 });
+    const key = `${s.id}:${clientIp(req)}`;
+    if (await limiter.isBlocked(key)) throw new HttpError(429, 'יותר מדי אימונים בזמן קצר. קחו הפסקה קצרה ונסו שוב');
+    await limiter.fail(key);
+    const outcome = await recordPractice(db, s.id, body);
+    return { ...outcome, practice: await practiceFor(db, s.id, { forParent: true }) };
   });
 
   // ----- evening reading reminder (Web Push) -----

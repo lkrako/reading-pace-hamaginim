@@ -1,0 +1,117 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  cleanHebrewWord, extractMarkedWords, segmentSyllables, detectAffixes, analyzeWord,
+  rankForPoints, buildWordPuzzles, buildPatternQuestions, generateLookalikes,
+} from '../public/hebrew-words.js';
+
+const TEXT = 'יוֹם אֶחָד דִּבֵּר הַיֶּלֶד עִם כָּל־הַחֲבֵרִים שֶׁלּוֹ בַּגַּן,\nוְכֻלָּם צָחֲקוּ – מְאֹד!';
+
+test('cleanHebrewWord strips punctuation and maqaf while keeping nikud', () => {
+  assert.equal(cleanHebrewWord('כָּל־'), 'כָּל');
+  assert.equal(cleanHebrewWord('בַּגַּן,'), 'בַּגַּן');
+  assert.equal(cleanHebrewWord('מְאֹד!'), 'מְאֹד');
+});
+
+test('extractMarkedWords extracts deduplicated words with reasons, focus cluster, and respects end cutoff', () => {
+  const marks = {
+    end: 8,
+    marks: [
+      { t: 'w', i: 2 },                  // דִּבֵּר
+      { t: 'v', i: 6, c: 2 },            // הַחֲבֵרִים (cluster 2 = בֵ)
+      { t: 'p', i: 6, j: 8 },            // הַחֲבֵרִים, שֶׁלּוֹ, בַּגַּן
+      { t: 'w', i: 10 },                 // צָחֲקוּ – after end=8, ignored
+    ],
+  };
+  const extracted = extractMarkedWords(TEXT, marks);
+  assert.deepEqual(extracted.map((x) => x.word), ['דִּבֵּר', 'הַחֲבֵרִים', 'שֶׁלּוֹ', 'בַּגַּן']);
+  const friends = extracted.find((x) => x.word === 'הַחֲבֵרִים');
+  assert.deepEqual(friends.reasons, ['vowel', 'phrase']);
+  assert.equal(friends.focusCluster, 2);
+});
+
+test('segmentSyllables splits vocalized Hebrew words into natural reading syllables', () => {
+  assert.deepEqual(segmentSyllables('מִשְׁפָּחָה'), ['מִשְׁ', 'פָּ', 'חָה']);
+  assert.deepEqual(segmentSyllables('חֲבֵרִים'), ['חֲ', 'בֵ', 'רִים']);
+  assert.deepEqual(segmentSyllables('בַּגַּן'), ['בַּ', 'גַּן']);
+  assert.deepEqual(segmentSyllables('לִקְרוֹא'), ['לִקְ', 'רוֹא']);
+  assert.deepEqual(segmentSyllables('שֻׁלְחָנוֹת'), ['שֻׁלְ', 'חָ', 'נוֹת']);
+  assert.deepEqual(segmentSyllables('סִפּוּר'), ['סִ', 'פּוּר']);
+  assert.deepEqual(segmentSyllables('עֵינַיִם'), ['עֵי', 'נַ', 'יִם']);
+  assert.deepEqual(segmentSyllables('צָחֲקוּ'), ['צָ', 'חֲ', 'קוּ']);
+  assert.deepEqual(segmentSyllables('בְּתוֹךְ'), ['בְּ', 'תוֹךְ']);
+  assert.deepEqual(segmentSyllables('הַיְּלָדִים'), ['הַ', 'יְּ', 'לָ', 'דִים']);
+  // Unvocalized fallback stays playable and reconstructs the whole word.
+  const plainSyl = segmentSyllables('החברים');
+  assert.equal(plainSyl.join(''), 'החברים');
+  assert.ok(plainSyl.length >= 2);
+});
+
+test('detectAffixes and analyzeWord identify prefixes, suffixes, combined affixes, and phonics rules', () => {
+  const friends = analyzeWord('הַחֲבֵרִים', { focusCluster: 2, teacherTip: 'לשים לב לסיומת רבים' });
+  assert.equal(friends.prefix.id, 'pre_ha');
+  assert.equal(friends.suffix.id, 'suf_im');
+  assert.equal(friends.parts.map((p) => p.text).join(''), 'הַחֲבֵרִים');
+  assert.ok(friends.relatedWords.length >= 2);
+  assert.ok(friends.focusInfo.hint.includes('בֵ'));
+  assert.equal(friends.teacherTip, 'לשים לב לסיומת רבים');
+
+  assert.equal(detectAffixes('וְהַיֶּלֶד').prefix.id, 'pre_ve_ha');
+  assert.equal(detectAffixes('הִתְלַבֵּשׁ').prefix.id, 'pre_hit');
+  assert.equal(detectAffixes('בַּגַּן').prefix.id, 'pre_be');
+  assert.equal(detectAffixes('לִקְרוֹא').prefix.id, 'pre_le');
+  assert.equal(detectAffixes('שֻׁלְחָנוֹת').suffix.id, 'suf_ot');
+  assert.equal(detectAffixes('חֲבֵרוּת').suffix.id, 'suf_ut');
+  assert.equal(detectAffixes('עֵינַיִם').suffix.id, 'suf_ayim');
+  assert.equal(detectAffixes('קָרָאתִי').suffix.id, 'suf_ti');
+  assert.equal(detectAffixes('צָחֲקוּ').suffix.id, 'suf_u');
+
+  // Phonics fallback when no affix is present
+  const shalom = analyzeWord('שָׁלוֹם');
+  assert.equal(shalom.primaryRule.id, 'ph_vav_o_u');
+});
+
+test('rankForPoints advances smoothly across ranks and respects student gender', () => {
+  const r0 = rankForPoints(0, 'f');
+  assert.equal(r0.level, 1);
+  assert.equal(r0.title, 'חוקרת מילים');
+  assert.equal(r0.next.remaining, 50);
+
+  const r3 = rankForPoints(175, 'm');
+  assert.equal(r3.level, 3);
+  assert.equal(r3.title, 'בנאי מילים');
+
+  const rTop = rankForPoints(800, 'f');
+  assert.equal(rTop.level, 5);
+  assert.equal(rTop.title, 'אלופת המילים');
+  assert.equal(rTop.next, null);
+});
+
+test('game generators produce valid puzzles, pattern transfer questions, and 4 distinct lookalikes', () => {
+  const rng = () => 0.37;
+  const words = [
+    { id: 1, word: 'הַחֲבֵרִים' },
+    { id: 2, word: 'שֻׁלְחָנוֹת' },
+    { id: 3, word: 'לִקְרוֹא' },
+  ];
+
+  const puzzles = buildWordPuzzles(words, rng);
+  assert.equal(puzzles.length, 3);
+  for (const p of puzzles) {
+    assert.equal(p.pieces.join(''), p.word);
+    assert.equal(p.scrambled.length, p.pieces.length);
+  }
+
+  const questions = buildPatternQuestions(words, rng);
+  assert.equal(questions.length, 3);
+  assert.ok(questions.some((q) => q.kind === 'transfer'));
+  for (const q of questions) {
+    assert.ok(q.options.includes(q.answer));
+    assert.equal(new Set(q.options).size, q.options.length);
+  }
+
+  const lookalikes = generateLookalikes('הַחֲבֵרִים', words.map((w) => w.word), rng);
+  assert.equal(lookalikes.length, 4);
+  assert.ok(lookalikes.includes('הַחֲבֵרִים'));
+  assert.equal(new Set(lookalikes).size, 4);
+});
