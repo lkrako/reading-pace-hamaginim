@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   cleanHebrewWord, extractMarkedWords, segmentSyllables, detectAffixes, analyzeWord,
   rankForPoints, buildWordPuzzles, buildPatternQuestions, generateLookalikes,
-  buildFluencyGrid, generateDistractorSyllables,
+  buildFluencyGrid, generateDistractorSyllables, PREFIX_RULES, SUFFIX_RULES, PHONICS_RULES, stripNikud,
 } from '../public/hebrew-words.js';
 
 const TEXT = 'יוֹם אֶחָד דִּבֵּר הַיֶּלֶד עִם כָּל־הַחֲבֵרִים שֶׁלּוֹ בַּגַּן,\nוְכֻלָּם צָחֲקוּ – מְאֹד!';
@@ -60,16 +60,70 @@ test('detectAffixes and analyzeWord identify prefixes, suffixes, combined affixe
   assert.equal(detectAffixes('וְהַיֶּלֶד').prefix.id, 'pre_ve_ha');
   assert.equal(detectAffixes('הִתְלַבֵּשׁ').prefix.id, 'pre_hit');
   assert.equal(detectAffixes('בַּגַּן').prefix.id, 'pre_be');
-  assert.equal(detectAffixes('לִקְרוֹא').prefix.id, 'pre_le');
+  assert.equal(detectAffixes('לִקְרוֹא').prefix.id, 'pre_le_inf');
+  assert.equal(detectAffixes('לַגַּן').prefix.id, 'pre_le_dir');
+  assert.equal(detectAffixes('מְסַפֵּר').prefix.id, 'pre_me');
+  assert.equal(detectAffixes('מֵהַגַּן').prefix.id, 'pre_mi');
   assert.equal(detectAffixes('שֻׁלְחָנוֹת').suffix.id, 'suf_ot');
   assert.equal(detectAffixes('חֲבֵרוּת').suffix.id, 'suf_ut');
   assert.equal(detectAffixes('עֵינַיִם').suffix.id, 'suf_ayim');
   assert.equal(detectAffixes('קָרָאתִי').suffix.id, 'suf_ti');
   assert.equal(detectAffixes('צָחֲקוּ').suffix.id, 'suf_u');
 
-  // Phonics fallback when no affix is present
+  // Common root words must NOT be misclassified as having prefixes!
+  assert.equal(detectAffixes('בַּיִת').prefix, null);
+  assert.equal(detectAffixes('שֶׁמֶשׁ').prefix, null);
+  assert.equal(detectAffixes('מִשְׁפָּחָה').prefix, null);
+  assert.equal(detectAffixes('כַּדּוּר').prefix, null);
+
+  // Pure sound rules never mix וֹ with וּ or attach unrelated words to plain root words.
   const shalom = analyzeWord('שָׁלוֹם');
-  assert.equal(shalom.primaryRule.id, 'ph_vav_o_u');
+  assert.equal(shalom.primaryRule.id, 'ph_holam_male');
+  assert.ok(shalom.relatedWords.every((w) => w.includes('וֹ')));
+
+  const sipur = analyzeWord('סִפּוּר');
+  assert.equal(sipur.primaryRule.id, 'ph_shuruq');
+  assert.ok(sipur.relatedWords.every((w) => w.includes('וּ')));
+
+  // Words without an affix or special sound get NO fake "similar words".
+  assert.deepEqual(analyzeWord('דִּבֵּר').relatedWords, []);
+  assert.deepEqual(analyzeWord('בַּיִת').relatedWords, []);
+});
+
+test('every rule example genuinely matches its rule, and cards with the same affix never repeat similar words', () => {
+  for (const r of PREFIX_RULES) {
+    for (const ex of r.examples) {
+      assert.equal(detectAffixes(ex).prefix?.id, r.id, `prefix example ${ex} should match ${r.id}`);
+    }
+  }
+  for (const r of SUFFIX_RULES) {
+    for (const ex of r.examples) {
+      assert.equal(detectAffixes(ex).suffix?.id, r.id, `suffix example ${ex} should match ${r.id}`);
+    }
+  }
+  for (const r of PHONICS_RULES) {
+    for (const ex of r.examples) {
+      const a = analyzeWord(ex);
+      assert.ok(a.rules.some((x) => x.id === r.id), `phonics example ${ex} should satisfy ${r.id}`);
+    }
+  }
+
+  // Two words sharing -im must receive completely distinct similar words on their flashcards.
+  const seen = new Set();
+  const a1 = analyzeWord('חֲבֵרִים', { excludeRelated: seen });
+  const a2 = analyzeWord('יְלָדִים', { excludeRelated: seen });
+  assert.equal(a1.relatedWords.length, 3);
+  assert.equal(a2.relatedWords.length, 3);
+  const overlap = a1.relatedWords.filter((w) => a2.relatedWords.map(stripNikud).includes(stripNikud(w)));
+  assert.deepEqual(overlap, []);
+
+  // Pattern questions for multiple -im words must not repeat the same analogy answer.
+  const qs = buildPatternQuestions([
+    { id: 1, word: 'חֲבֵרִים' },
+    { id: 2, word: 'יְלָדִים' },
+    { id: 3, word: 'סְפָרִים' },
+  ], { difficulty: 'challenge', rng: () => 0.3 });
+  assert.equal(new Set(qs.map((q) => q.answer)).size, 3);
 });
 
 test('rankForPoints advances smoothly across ranks and respects student gender', () => {

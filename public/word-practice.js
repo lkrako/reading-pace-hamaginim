@@ -353,6 +353,14 @@ export function openPracticeStudio({
     const deckWords = startIdx > 0
       ? [...activeWords.slice(startIdx), ...activeWords.slice(0, startIdx)]
       : activeWords;
+    // Pre-analyze the deck once with a shared excludeRelated set so no two cards repeat the same similar words.
+    const seenRelated = new Set();
+    const deckInfos = deckWords.map((entry) => analyzeWord(entry.word, {
+      customSyllables: entry.syllables,
+      focusCluster: entry.focus_cluster,
+      teacherTip: entry.teacher_tip,
+      excludeRelated: seenRelated,
+    }));
     let idx = 0;
     let mode = 'syllables';
     let activeSyl = -1;
@@ -360,9 +368,7 @@ export function openPracticeStudio({
 
     function draw() {
       const entry = deckWords[idx];
-      const info = analyzeWord(entry.word, {
-        customSyllables: entry.syllables, focusCluster: entry.focus_cluster, teacherTip: entry.teacher_tip,
-      });
+      const info = deckInfos[idx];
       const doneCount = practiced.size;
       const modeBtn = (key, label) => h('button', {
         type: 'button', class: mode === key ? 'on' : '',
@@ -372,7 +378,7 @@ export function openPracticeStudio({
       const extras = [
         info.teacherTip ? h('p', { class: 'pw-teacher-note center' }, `📝 ${info.teacherTip}`) : null,
         info.relatedWords.length ? h('div', { class: 'pw-related pw-related-center' },
-          h('span', { class: 'small muted' }, 'עוד מילים דומות: '),
+          h('span', { class: 'small muted' }, `${info.relatedLabel || 'עוד מילים דומות:'} `),
           info.relatedWords.map((rw) => h('button', {
             type: 'button', class: 'pw-related-chip', dir: 'rtl',
             onclick: () => speakHebrew(rw),
