@@ -113,13 +113,13 @@ function morphLegend(info) {
     info.focusInfo ? h('span', { class: 'pw-leg-item pw-leg-focus' }, `דגש תנועה: ${info.focusInfo.text}`) : null);
 }
 
-const GAME_META = [
-  { key: 'cards', icon: '🃏', title: 'כרטיסיות מנוקדות', sub: 'הברות, מוספיות וסוד המילה', reward: 5, unit: 'למילה', scales: false },
-  { key: 'pyramid', icon: '🔺', title: 'משפטי פירמידה', sub: 'קריאה מצטברת במשפט + בדיקת דיוק', reward: 25, unit: 'לפירמידה', scales: true },
-  { key: 'builder', icon: '🧩', title: 'בנאי המילים', sub: 'מרכיבים מילה ומתגברים על מסיחים', reward: 15, unit: 'למילה', scales: true },
-  { key: 'patterns', icon: '🔍', title: 'בלש המוספיות', sub: 'יישום כללי לשון על מילים חדשות', reward: 20, unit: 'לשאלה', scales: true },
-  { key: 'flash', icon: '⚡', title: 'קריאת בזק', sub: 'זיהוי מהיר בין מילים כמעט זהות', reward: 20, unit: 'למילה', scales: true },
-  { key: 'fluency_grid', icon: '⏱️', title: 'לוח שטף מהיר', sub: 'קריאה חוזרת עם שעון ושבירת שיא', reward: 30, unit: 'לסיבוב', scales: true },
+export const GAME_META = [
+  { key: 'cards', icon: '🃏', short: 'כרטיסיות', title: 'כרטיסיות מנוקדות', sub: 'הברות, מוספיות וסוד המילה', reward: 5, unit: 'למילה', scales: false },
+  { key: 'pyramid', icon: '🔺', short: 'פירמידה', title: 'משפטי פירמידה', sub: 'המילה בתחילת המשפט + מילה בכל שורה', reward: 25, unit: 'לפירמידה', scales: true },
+  { key: 'builder', icon: '🧩', short: 'בנאי', title: 'בנאי המילים', sub: 'מרכיבים מילה ומתגברים על מסיחים', reward: 15, unit: 'למילה', scales: true },
+  { key: 'patterns', icon: '🔍', short: 'מוספיות', title: 'בלש המוספיות', sub: 'יישום כללי לשון על מילים חדשות', reward: 20, unit: 'לשאלה', scales: true },
+  { key: 'flash', icon: '⚡', short: 'בזק', title: 'קריאת בזק', sub: 'זיהוי מהיר בין מילים כמעט זהות', reward: 20, unit: 'למילה', scales: true },
+  { key: 'fluency_grid', icon: '⏱️', short: 'לוח שטף', title: 'לוח שטף מהיר', sub: 'קריאה חוזרת עם שעון ושבירת שיא', reward: 30, unit: 'לסיבוב', scales: true },
 ];
 
 // ---------- Student Card Section (/p/<token>) ----------
@@ -249,15 +249,38 @@ export function openPracticeStudio({
     const bar = h('span');
     bar.style.setProperty('width', `${Math.round(((stepIndex + 1) / Math.max(1, totalSteps)) * 100)}%`);
     const mult = isChallenge() && meta.scales ? 2 : 1;
+
+    const activityNav = h('div', { class: 'pw-studio-nav', role: 'tablist', 'aria-label': 'בחירת פעילות' },
+      GAME_META.map((gm) => h('button', {
+        type: 'button',
+        role: 'tab',
+        'aria-selected': String(gm.key === gameKey),
+        class: gm.key === gameKey ? 'on' : '',
+        onclick: () => { if (gm.key !== gameKey) launch(gm.key); },
+      }, `${gm.icon} ${gm.short}`)));
+
+    const diffSwitch = h('div', { class: 'pw-diff-switch pw-diff-compact', role: 'radiogroup', 'aria-label': 'רמת קושי' },
+      h('button', {
+        type: 'button', role: 'radio', 'aria-checked': String(!isChallenge()),
+        class: !isChallenge() ? 'on' : '',
+        onclick: () => { if (isChallenge()) { currentDifficulty = 'normal'; launch(gameKey); } },
+      }, '⭐ רגיל'),
+      h('button', {
+        type: 'button', role: 'radio', 'aria-checked': String(isChallenge()),
+        class: isChallenge() ? 'on challenge' : 'challenge',
+        onclick: () => { if (!isChallenge()) { currentDifficulty = 'challenge'; launch(gameKey); } },
+      }, '🔥 מאתגר ×2'));
+
     return h('div', { class: 'pw-studio-head' },
       h('div', { class: 'row spread' },
         h('div', { class: 'pw-studio-title' },
           h('span', {}, meta.icon),
-          h('strong', {}, meta.title),
-          mult === 2 ? h('span', { class: 'pw-diff-pill' }, '🔥 מאתגר ×2') : null),
+          h('strong', {}, meta.title)),
         h('div', { class: 'row' },
+          diffSwitch,
           h('span', { class: 'pw-live-pts' }, `⭐ +${livePoints * mult}`),
           h('button', { type: 'button', class: 'pw-close', 'aria-label': 'סגירה', onclick: () => { clearTimers(); closeModal(); } }, '✕'))),
+      activityNav,
       h('div', { class: 'pw-step-meta' },
         h('span', { class: 'small muted' }, `שלב ${stepIndex + 1} מתוך ${totalSteps}`),
         h('div', { class: 'pw-step-bar' }, bar)));
@@ -396,19 +419,22 @@ export function openPracticeStudio({
     draw();
   }
 
-  // ----- ACTIVITY 2: Pyramid Sentences (משפטי פירמידה + קריאה חוזרת + בדיקת דיוק) -----
+  // ----- ACTIVITY 2: Pyramid Sentences (המילה תמיד ראשונה, +1 מילה בכל שורה, משפט חדש בכל פעם!) -----
   function renderPyramid() {
     const pool = activeWords.map((w) => w.word);
-    const exercises = activeWords.map((w) => buildPyramidExercise(w, { pool, difficulty: currentDifficulty }));
+    const usedSentences = new Set();
+    const exercises = activeWords.map((w) => buildPyramidExercise(w, {
+      pool, difficulty: currentDifficulty, excludeSentences: usedSentences,
+    }));
     let idx = 0;
     let livePoints = 0;
     let totalDurationMs = 0;
     const results = [];
 
     function runStep() {
-      const ex = exercises[idx];
+      let ex = exercises[idx];
       let revealed = 1; // 1..ex.lines.length
-      let phase = 'read'; // 'read' -> 'reread' (optional faster pass) -> 'check' -> 'done'
+      let phase = 'read'; // 'read' -> 'reread' -> 'check' -> 'done'
       let pass1Ms = null;
       let pass2Ms = null;
       let startedAt = Date.now();
@@ -433,6 +459,20 @@ export function openPracticeStudio({
           ]));
       }
 
+      function regenerateSentence() {
+        const wordEntry = activeWords[idx];
+        ex = buildPyramidExercise(wordEntry, {
+          pool, difficulty: currentDifficulty, excludeSentences: usedSentences, forceFresh: true,
+        });
+        exercises[idx] = ex;
+        revealed = 1;
+        phase = 'read';
+        pass1Ms = null;
+        pass2Ms = null;
+        startedAt = Date.now();
+        draw();
+      }
+
       function draw() {
         const header = studioHeader('pyramid', idx, exercises.length, livePoints);
 
@@ -443,12 +483,14 @@ export function openPracticeStudio({
             header,
             h('div', { class: 'pw-game-card pw-pyr-card' },
               h('div', { class: 'row spread' },
-                h('span', { class: 'pw-clue-pill' }, ex.fromText ? '📖 משפט מתוך הטקסט שקראת' : `🔺 פירמידה למילה "${ex.word}"`),
+                h('div', { class: 'row' },
+                  h('span', { class: 'pw-clue-pill' }, ex.fromText ? '📖 פירמידה מהטקסט' : `🔺 פירמידה למילה "${ex.word}"`),
+                  h('button', { type: 'button', class: 'link small', onclick: regenerateSentence }, '🔄 משפט אחר')),
                 clockEl),
               h('p', { class: 'pw-prompt' }, phase === 'reread'
                 ? `🚀 סיבוב 2 מהיר! קראו את הפירמידה ברצף מהר יותר מ־${fmtSec(pass1Ms)}:`
-                : 'קראו בקול שורה אחרי שורה – בכל שורה המשפט גדל והמילה המודגשת נשארת חלק ממנו:'),
-              h('div', { class: 'pw-pyramid' }, ex.lines.slice(0, revealed).map((line, i) => renderLine(line, i))),
+                : 'קראו בקול מלמעלה למטה – המילה שלכם תמיד ראשונה, ובכל שורה מתווספת עוד מילה אחת:'),
+              h('div', { class: 'pw-pyramid', dir: 'rtl' }, ex.lines.slice(0, revealed).map((line, i) => renderLine(line, i))),
               !isChallenge() && canSpeakHebrew() && !fullSentenceDone ? h('button', {
                 type: 'button', class: 'pw-speak-btn',
                 onclick: () => speakHebrew(ex.lines[revealed - 1].text),

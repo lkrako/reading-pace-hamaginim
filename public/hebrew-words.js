@@ -1084,78 +1084,198 @@ export function buildWordPuzzles(words, optsOrRng = Math.random) {
   });
 }
 
-// ---------- Pyramid Sentences (משפטי פירמידה – קריאה מצטברת בהקשר) ----------
+// ---------- Pyramid Sentences (משפטי פירמידה – המילה תמיד ראשונה, +1 מילה בכל שורה, מגוון משפטים) ----------
 
-function fallbackSentenceFor(info) {
-  const w = info.word;
-  if (info.prefix?.id === 'pre_be') return `הַיְּלָדִים שִׂחֲקוּ יַחַד ${w} עַד הָעֶרֶב.`;
-  if (info.prefix?.id === 'pre_le') return `כֻּלָּנוּ רוֹצִים מְאֹד ${w} יַחַד הַיּוֹם.`;
-  if (info.prefix?.id === 'pre_ha' || info.prefix?.id === 'pre_ve_ha') return `הַיּוֹם פָּגַשְׁנוּ אֶת ${w} בְּבֵית הַסֵּפֶר.`;
-  if (info.suffix?.id === 'suf_im') return `כָּל ${w} עָזְרוּ זֶה לָזֶה בְּשִׂמְחָה.`;
-  if (info.suffix?.id === 'suf_ot') return `בַּכִּתָּה שֶׁלָּנוּ יֵשׁ הַרְבֵּה ${w} מְעַנְיְנוֹת.`;
-  if (info.suffix?.id === 'suf_ti') return `אֶתְמוֹל ${w} עִם הַמִּשְׁפָּחָה שֶׁלִּי בַּבַּיִת.`;
-  if (info.suffix?.id === 'suf_u') return `הַיְּלָדִים בַּגַּן ${w} בְּקוֹל רָם וְשָׂמֵחַ.`;
-  return `בַּסִּפּוּר שֶׁקָּרָאנוּ הַיּוֹם הוֹפִיעָה הַמִּלָּה ${w} בְּרֶגַע מְיֻחָד.`;
+const PYRAMID_TEMPLATES = {
+  suf_im: [
+    (w) => `${w} טוֹבִים עוֹזְרִים זֶה לָזֶה בַּחָצֵר.`,
+    (w) => `${w} חֲדָשִׁים מְחַכִּים לָנוּ בְּכָל בֹּקֶר.`,
+    (w) => `${w} רַבִּים הִגִּיעוּ הַיּוֹם לַמְּסִבָּה הַגְּדוֹלָה.`,
+    (w) => `${w} נֶהֱדָרִים מְסַפְּרִים סִפּוּרִים מַצְחִיקִים בַּכִּתָּה.`,
+    (w) => `${w} מְיֻחָדִים הוֹפְכִים אֶת הַיּוֹם לְשָׂמֵחַ.`,
+    (w) => `${w} אֲהוּבִים מַזְכִּירִים לָנוּ רְגָעִים נִפְלָאִים.`,
+  ],
+  suf_ot: [
+    (w) => `${w} יָפוֹת מְסֻדָּרוֹת יָפֶה בַּכִּתָּה שֶׁלָּנוּ.`,
+    (w) => `${w} חֲדָשׁוֹת הִגִּיעוּ הַשָּׁבוּעַ לְבֵית הַסֵּפֶר.`,
+    (w) => `${w} מְעַנְיְנוֹת מְלַמְּדוֹת אוֹתָנוּ דְּבָרִים חֲדָשִׁים.`,
+    (w) => `${w} צִבְעוֹנִיּוֹת מְקַשְּׁטוֹת אֶת הַקִּיר הַגָּדוֹל.`,
+    (w) => `${w} רַבּוֹת עוֹזְרוֹת לָנוּ לִלְמֹד בְּהֲנָאָה.`,
+  ],
+  pre_be: [
+    (w) => `${w} שֶׁלָּנוּ שׁוֹמְעִים צְחוֹק וְשִׁירָה בַּבֹּקֶר.`,
+    (w) => `${w} הַגָּדוֹל מְשַׂחֲקִים כָּל הַיְּלָדִים יַחַד.`,
+    (w) => `${w} הַזֶּה תָּמִיד נָעִים לָשֶׁבֶת וְלִקְרוֹא.`,
+    (w) => `${w} יֵשׁ הַרְבֵּה חֲבֵרִים טוֹבִים וּשְׂמֵחִים.`,
+    (w) => `${w} פָּגַשְׁנוּ הַיּוֹם אֶת הַמּוֹרָה הָאֲהוּבָה.`,
+  ],
+  pre_le_inf: [
+    (w) => `${w} בְּקוֹל רָם עוֹזֵר לְשַׁפֵּר הַשֶּׁטֶף.`,
+    (w) => `${w} בְּכָל עֶרֶב עִם הַמִּשְׁפָּחָה זֶה כֵּיף.`,
+    (w) => `${w} לְאַט וּבְבֵירוּר עוֹזֵר לָנוּ לְהַצְלִיחַ.`,
+    (w) => `${w} יַחַד עִם חָבֵר טוֹב זֶה מְהַנֶּה.`,
+    (w) => `${w} בְּהַתְמָדָה הוֹפֵךְ כָּל מְשִׂימָה לְקַלָּה.`,
+  ],
+  pre_le_dir: [
+    (w) => `${w} הַקָּרוֹב הָלַכְנוּ הַיּוֹם בְּשִׂמְחָה רַבָּה.`,
+    (w) => `${w} הִגַּעְנוּ מֻקְדָּם בַּבֹּקֶר עִם הַכִּתָּה.`,
+    (w) => `${w} הֵבֵאנוּ סֵפֶר חָדָשׁ וּמְרַתֵּק לִקְרִיאָה.`,
+    (w) => `${w} יָצָאנוּ יַחַד לְטִיּוּל קָצָר וְשָׂמֵחַ.`,
+  ],
+  pre_ha: [
+    (w) => `${w} הַזֶּה מוֹפִיעַ בַּסִּפּוּר הָאָהוּב עָלֵינוּ.`,
+    (w) => `${w} שֶׁלָּנוּ מְחַכֶּה לָנוּ בְּכָל יוֹם חָדָשׁ.`,
+    (w) => `${w} הַגָּדוֹל מַפְתִּיעַ אֶת כָּל הַכִּתָּה בַּבֹּקֶר.`,
+    (w) => `${w} הַיָּפֶה גּוֹרֵם לְכֻלָּנוּ לְחַיֵּךְ בְּשִׂמְחָה.`,
+    (w) => `${w} שֶׁרָאִינוּ הַיּוֹם הָיָה מְיֻחָד וּמְעַנְיֵן.`,
+  ],
+  pre_ve: [
+    (w) => `${w} הִמְשִׁיכוּ יַחַד בַּדֶּרֶךְ עַד הַסּוֹף.`,
+    (w) => `${w} חִיְּכוּ בְּשִׂמְחָה כְּשֶׁסִּיְּמוּ אֶת הַסִּפּוּר.`,
+    (w) => `${w} גִּלּוּ הַיּוֹם מַשֶּׁהוּ חָדָשׁ וּמַפְתִּיעַ.`,
+    (w) => `${w} שָׂמְחוּ מְאֹד עַל הַהַצְלָחָה הַגְּדוֹלָה.`,
+  ],
+  pre_mi: [
+    (w) => `${w} בְּכָל יוֹם בְּסַקְרָנוּת וּבְשִׂמְחָה רַבָּה.`,
+    (w) => `${w} אֶת הַסִּפּוּר הֶחָדָשׁ לְכָל הַחֲבֵרִים.`,
+    (w) => `${w} עִם חִיּוּךְ גָּדוֹל בְּאֶמְצַע הַשִּׁעוּר.`,
+    (w) => `${w} בְּשֶׁקֶט וּבְרִכּוּז לְיַד הַשֻּׁלְחָן בַּכִּתָּה.`,
+  ],
+  pre_hit: [
+    (w) => `${w} הַיֶּלֶד מֻקְדָּם בַּבֹּקֶר לִפְנֵי הַלִּמּוּדִים.`,
+    (w) => `${w} הַשִּׁעוּר הַיּוֹם בְּסִפּוּר מְעַנְיֵן וְשָׂמֵחַ.`,
+    (w) => `${w} הֶחָבֵר שֶׁלָּנוּ בִּמְהִירוּת וּבְרִכּוּז רַב.`,
+    (w) => `${w} כָּל תַּלְמִיד בַּכִּתָּה צַעַד אַחַר צַעַד.`,
+  ],
+  suf_ah: [
+    (w) => `${w} חַמָּה וְאוֹהֶבֶת מְחַזֶּקֶת אוֹתָנוּ תָּמִיד.`,
+    (w) => `${w} נֶהֱדֶרֶת מְחַכָּה לָנוּ בְּסוֹף הַשָּׁבוּעַ.`,
+    (w) => `${w} טוֹבָה עוֹזֶרֶת לְכָל אֶחָד לְהִתְקַדֵּם.`,
+    (w) => `${w} שְׂמֵחָה מְמַלֵּאת אֶת הַבַּיִת בְּאוֹר גָּדוֹל.`,
+    (w) => `${w} מְיֻחֶדֶת מְסַפֶּרֶת סִפּוּרִים יָפִים בָּעֶרֶב.`,
+  ],
+  suf_ut: [
+    (w) => `${w} אֲמִתִּית חֲשׁוּבָה לְכֻלָּנוּ בְּכָל יוֹם.`,
+    (w) => `${w} טוֹבָה בּוֹנָה לֵב שָׂמֵחַ וּבָטוּחַ.`,
+    (w) => `${w} מְיֻחֶדֶת עוֹזֶרֶת לָנוּ לִצְמֹחַ יַחַד.`,
+    (w) => `${w} נִפְלָאָה מְלַוָּה אוֹתָנוּ בְּבֵית הַסֵּפֶר.`,
+  ],
+  suf_ti: [
+    (w) => `${w} הַיּוֹם בַּבֹּקֶר עִם חִיּוּךְ גָּדוֹל.`,
+    (w) => `${w} אֶתְמוֹל בָּעֶרֶב יַחַד עִם הַמִּשְׁפָּחָה.`,
+    (w) => `${w} הַשָּׁבוּעַ בַּכִּתָּה וְהִרְגַּשְׁתִּי גַּאֲוָה רַבָּה.`,
+    (w) => `${w} בְּרִכּוּז וּבְסַבְלָנוּת עַד שֶׁהִצְלַחְתִּי.`,
+  ],
+  suf_nu: [
+    (w) => `${w} יַחַד בַּכִּתָּה עִם כָּל הַחֲבֵרִים.`,
+    (w) => `${w} הַיּוֹם בַּבֹּקֶר בְּהֲנָאָה וּבְשִׂמְחָה רַבָּה.`,
+    (w) => `${w} בָּעֶרֶב בַּבַּיִת וְגִלִּינוּ דְּבָרִים חֲדָשִׁים.`,
+    (w) => `${w} בְּשִׁתּוּף פְּעֻלָּה וְהִצְלַחְנוּ מְאֹד.`,
+  ],
+  suf_u: [
+    (w) => `${w} הַיְּלָדִים בְּקוֹל רָם בְּאֶמְצַע הַחָצֵר.`,
+    (w) => `${w} כָּל הַחֲבֵרִים יַחַד בְּשִׂמְחָה גְּדוֹלָה.`,
+    (w) => `${w} הַתַּלְמִידִים בַּכִּתָּה כְּשֶׁשָּׁמְעוּ אֶת הַסִּפּוּר.`,
+    (w) => `${w} כֻּלָּם יַחַד בְּבֹקֶר אֲבִיבִי וְנָעִים.`,
+  ],
+  general: [
+    (w) => `${w} מוֹפִיעַ בַּסִּפּוּר הֶחָדָשׁ שֶׁקָּרָאנוּ הַיּוֹם.`,
+    (w) => `${w} שָׁמַעְנוּ הַבֹּקֶר בַּכִּתָּה עִם הַמּוֹרָה.`,
+    (w) => `${w} קָרָאנוּ בְּקוֹל בָּרוּר וְשׁוֹטֵף בַּבַּיִת.`,
+    (w) => `${w} לָמַדְנוּ הַשָּׁבוּעַ יַחַד עִם הַחֲבֵרִים.`,
+    (w) => `${w} מַזְכִּיר לָנוּ סִפּוּר יָפֶה וּמַפְתִּיעַ.`,
+    (w) => `${w} פָּגַשְׁנוּ בָּעַמּוּד הָרִאשׁוֹן שֶׁל הַסֵּפֶר.`,
+  ],
+};
+
+function templatePoolFor(info) {
+  if (info.suffix?.id === 'suf_im') return PYRAMID_TEMPLATES.suf_im;
+  if (info.suffix?.id === 'suf_ot') return PYRAMID_TEMPLATES.suf_ot;
+  if (info.suffix?.id === 'suf_ut') return PYRAMID_TEMPLATES.suf_ut;
+  if (info.suffix?.id === 'suf_ti') return PYRAMID_TEMPLATES.suf_ti;
+  if (info.suffix?.id === 'suf_nu') return PYRAMID_TEMPLATES.suf_nu;
+  if (info.suffix?.id === 'suf_u') return PYRAMID_TEMPLATES.suf_u;
+  if (info.prefix?.id === 'pre_be') return PYRAMID_TEMPLATES.pre_be;
+  if (info.prefix?.id === 'pre_le') {
+    return /\u05B4|\u05B0/.test(info.clusters[0]?.text || '') ? PYRAMID_TEMPLATES.pre_le_inf : PYRAMID_TEMPLATES.pre_le_dir;
+  }
+  if (info.prefix?.id === 'pre_hit') return PYRAMID_TEMPLATES.pre_hit;
+  if (info.prefix?.id === 'pre_mi') return PYRAMID_TEMPLATES.pre_mi;
+  if (info.prefix?.id === 'pre_ve' || info.prefix?.id === 'pre_ve_ha') return PYRAMID_TEMPLATES.pre_ve;
+  if (info.prefix?.id === 'pre_ha') return PYRAMID_TEMPLATES.pre_ha;
+  if (info.suffix?.id === 'suf_ah') return PYRAMID_TEMPLATES.suf_ah;
+  return PYRAMID_TEMPLATES.general;
+}
+
+/** Picks a varied vocalized sentence that ALWAYS begins with the target word (avoiding already-used sentences). */
+export function generatePyramidSentence(word, { exclude = new Set(), rng = Math.random } = {}) {
+  const info = analyzeWord(word);
+  const pool = templatePoolFor(info).map((fn) => fn(info.word));
+  const fresh = pool.filter((s) => !exclude.has(s));
+  const list = fresh.length ? fresh : pool;
+  return list[Math.floor(rng() * list.length)];
 }
 
 /**
- * Builds a progressive Pyramid Sentence (4–6 lines) centered on the target word,
- * plus an active context-cloze verification question at the end of the pyramid.
+ * Builds a progressive Pyramid Sentence where:
+ * - The target word is ALWAYS the VERY FIRST word of the sentence (and of every line!)
+ * - Every line strictly adds ONE word after the previous line (1 word -> 2 words -> 3 words -> ... -> full sentence)
+ * - Uses a teacher-provided / text sentence ONLY when it naturally starts at the target word with >= 4 words;
+ *   otherwise generates a fresh, varied vocalized sentence starting with the target word!
  */
-export function buildPyramidExercise(entry, { pool = [], difficulty = 'normal', rng = Math.random } = {}) {
+export function buildPyramidExercise(entry, {
+  pool = [], difficulty = 'normal', rng = Math.random, excludeSentences = new Set(), forceFresh = false,
+} = {}) {
   const info = analyzeWord(entry.word, {
     customSyllables: entry.syllables,
     focusCluster: entry.focus_cluster,
     teacherTip: entry.teacher_tip,
   });
-  const rawSentence = String(entry.context_sentence || '').trim() || fallbackSentenceFor(info);
-  const wordTokens = tokenizeText(rawSentence).filter((t) => t.word).map((t) => t.text);
 
-  // Locate target word in the sentence (ignoring nikud/punctuation).
-  let targetPos = wordTokens.findIndex((t) => stripNikud(cleanHebrewWord(t)) === info.plain);
-  const words = [...wordTokens];
-  if (targetPos === -1) {
-    words.unshift(info.word);
-    targetPos = 0;
+  // Check if context_sentence yields a clean 4-7 word clause STARTING with the target word.
+  let chosenWords = null;
+  let fromText = false;
+  const ctx = !forceFresh ? String(entry.context_sentence || '').trim() : '';
+  if (ctx) {
+    const tokens = tokenizeText(ctx).filter((t) => t.word).map((t) => t.text);
+    const pos = tokens.findIndex((t) => stripNikud(cleanHebrewWord(t)) === info.plain);
+    // Only use context_sentence if target word is at the start OR leaves >= 4 words after it cleanly.
+    if (pos !== -1 && !excludeSentences.has(tokens.slice(pos, pos + 6).join(' '))) {
+      const tail = tokens.slice(pos, pos + 6);
+      if (tail.length >= 4) {
+        chosenWords = tail;
+        fromText = true;
+      }
+    }
   }
 
-  // Expand outward from the target word: start with just the target word, then grow smoothly to the full sentence.
-  let left = targetPos;
-  let right = targetPos;
-  const spans = [[left, right]];
-  while (left > 0 || right < words.length - 1) {
-    if (right < words.length - 1) right++;
-    else if (left > 0) left--;
-    spans.push([left, right]);
+  if (!chosenWords) {
+    const generated = generatePyramidSentence(info.word, { exclude: excludeSentences, rng });
+    excludeSentences.add(generated);
+    chosenWords = tokenizeText(generated).filter((t) => t.word).map((t) => t.text);
+  } else {
+    excludeSentences.add(chosenWords.join(' '));
   }
 
-  // Keep pyramid crisp: 4 to 6 steps (always starting at single target word and ending at full sentence).
-  let chosenSpans = spans;
-  if (spans.length > 6) {
-    const midCount = 4;
-    const step = (spans.length - 1) / (midCount + 1);
-    chosenSpans = [spans[0]];
-    for (let k = 1; k <= midCount; k++) chosenSpans.push(spans[Math.round(k * step)]);
-    chosenSpans.push(spans.at(-1));
-  }
-
-  const lines = chosenSpans.map(([l, r]) => ({
-    tokens: words.slice(l, r + 1).map((text, idx) => ({
+  // Strictly +1 word per row, always starting from index 0 (the target word!).
+  const maxLines = Math.min(chosenWords.length, 6);
+  const words = chosenWords.slice(0, maxLines);
+  const lines = words.map((_, i) => ({
+    tokens: words.slice(0, i + 1).map((text, ti) => ({
       text,
-      isTarget: l + idx === targetPos,
+      isTarget: ti === 0,
     })),
-    text: words.slice(l, r + 1).join(' '),
+    text: words.slice(0, i + 1).join(' '),
   }));
 
-  // Context cloze check: replace target word in full sentence with "____" and offer 4 vocalized look-alikes.
-  const clozeSentence = words.map((t, i) => (i === targetPos ? '________' : t)).join(' ');
+  const clozeSentence = ['________', ...words.slice(1)].join(' ');
   const options = generateLookalikes(info.word, pool, { difficulty, rng });
 
   return {
     wordId: entry.id,
     word: info.word,
     sentence: words.join(' '),
-    fromText: !!String(entry.context_sentence || '').trim(),
+    fromText,
     rule: info.primaryRule,
     lines,
     cloze: {

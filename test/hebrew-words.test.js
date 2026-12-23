@@ -125,26 +125,31 @@ test('game generators produce hardened puzzles with distractors, active affix ta
   assert.equal(new Set(lookalikes).size, 4);
 });
 
-test('pyramid sentences extract from text, grow progressively around target word, and include cloze verification', () => {
+test('pyramid sentences always start with the target word, add strictly 1 word per line, and vary sentences', () => {
   const sentence = extractSentenceForWord(TEXT, 6);
   assert.ok(sentence.includes('הַחֲבֵרִים'));
   assert.ok(sentence.includes('בַּגַּן'));
 
-  const ex = buildPyramidExercise({ id: 1, word: 'הַחֲבֵרִים', context_sentence: sentence }, { rng: () => 0.4 });
-  assert.equal(ex.fromText, true);
-  assert.ok(ex.lines.length >= 3 && ex.lines.length <= 6);
-  assert.equal(ex.lines[0].tokens.length, 1);
-  assert.equal(ex.lines[0].tokens[0].isTarget, true);
-  assert.ok(ex.lines.every((line) => line.tokens.some((t) => t.isTarget)));
-  assert.ok(ex.lines.at(-1).tokens.length > ex.lines[0].tokens.length);
-  assert.ok(ex.cloze.sentence.includes('________'));
-  assert.ok(ex.cloze.options.includes('הַחֲבֵרִים'));
-  assert.equal(new Set(ex.cloze.options).size, 4);
+  const used = new Set();
+  const ex1 = buildPyramidExercise({ id: 1, word: 'הַחֲבֵרִים', context_sentence: sentence }, { rng: () => 0.2, excludeSentences: used });
+  const ex2 = buildPyramidExercise({ id: 1, word: 'הַחֲבֵרִים', context_sentence: sentence }, { rng: () => 0.2, excludeSentences: used, forceFresh: true });
+  const ex3 = buildPyramidExercise({ id: 1, word: 'הַחֲבֵרִים' }, { rng: () => 0.2, excludeSentences: used });
 
-  // Fallback sentence when context_sentence is omitted.
-  const fallback = buildPyramidExercise({ id: 2, word: 'שֻׁלְחָנוֹת' }, { rng: () => 0.4 });
-  assert.equal(fallback.fromText, false);
-  assert.ok(fallback.lines.length >= 3);
+  // Every generated sentence must be distinct when excludeSentences is tracked.
+  assert.notEqual(ex1.sentence, ex2.sentence);
+  assert.notEqual(ex2.sentence, ex3.sentence);
+
+  for (const ex of [ex1, ex2, ex3]) {
+    assert.ok(ex.lines.length >= 4 && ex.lines.length <= 6);
+    ex.lines.forEach((line, i) => {
+      assert.equal(line.tokens.length, i + 1);
+      assert.equal(line.tokens[0].isTarget, true);
+      if (i > 0) assert.ok(line.text.startsWith(ex.lines[i - 1].text + ' '));
+    });
+    assert.ok(ex.cloze.sentence.startsWith('________ '));
+    assert.ok(ex.cloze.options.includes('הַחֲבֵרִים'));
+    assert.equal(new Set(ex.cloze.options).size, 4);
+  }
 });
 
 test('fluency grid builds 12 normal / 15 challenge cells with transfer words and no consecutive duplicates', () => {

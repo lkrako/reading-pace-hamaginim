@@ -630,14 +630,14 @@ body.family .topbar { position: static; }
   background: #f1f5f9; color: var(--pw-ink); padding: .22rem .7rem; border-radius: 999px;
 }
 
-/* Pyramid Sentences */
+/* Pyramid Sentences: RTL right-aligned so the target word anchors the exact same column on every row */
 .pw-pyramid {
-  display: grid; gap: .55rem; justify-items: center; padding: .85rem .6rem;
+  display: grid; gap: .5rem; justify-items: start; padding: .95rem 1.1rem;
   background: #fff; border: 1px solid #e7dcc8; border-radius: 18px;
 }
 .pw-pyr-line {
   font-family: var(--pw-serif); font-size: clamp(1.55rem, 4.6vw, 2.25rem); font-weight: 600;
-  line-height: 1.7; text-align: center; padding: .22rem .85rem; border-radius: 14px;
+  line-height: 1.7; text-align: start; padding: .22rem .75rem; border-radius: 14px;
   color: var(--pw-ink); transition: background .2s, transform .2s;
 }
 .pw-pyr-line.done { opacity: .6; }
@@ -679,6 +679,24 @@ body.family .topbar { position: static; }
 }
 .pw-grid-between { text-align: center; justify-items: center; padding: 1.4rem 1rem; }
 .pw-sentence-input { width: 100%; font-family: var(--pw-serif); font-size: 1.2rem; }
+
+/* Studio modal 6-activity switcher bar & staff launcher */
+.pw-studio-nav {
+  display: flex; flex-wrap: wrap; gap: .3rem; background: #f6f1e8; padding: .3rem; border-radius: 14px;
+}
+.pw-studio-nav button {
+  flex: 1 1 auto; border: none; background: transparent; padding: .35rem .55rem; border-radius: 10px;
+  font-size: .82rem; font-weight: 700; color: var(--muted); white-space: nowrap;
+}
+.pw-studio-nav button.on { background: #fff; color: var(--pw-ink); box-shadow: 0 2px 6px -2px rgba(0, 0, 0, .18); }
+.pw-diff-compact button { padding: .25rem .65rem; font-size: .8rem; }
+.pw-staff-launcher { margin-top: .7rem; display: grid; gap: .45rem; }
+.pw-staff-games { display: flex; flex-wrap: wrap; gap: .45rem; }
+.pw-staff-game-btn {
+  padding: .45rem .8rem; border-radius: 12px; font-weight: 700; font-size: .88rem;
+  background: var(--pw-paper); border: 1.5px solid #e2d8c8;
+}
+.pw-staff-game-btn.highlight { background: #fffbeb; border-color: #f59e0b; color: #92400e; }
 
 .pw-mastered-shelf { margin-top: .85rem; padding-top: .6rem; border-top: 1px dashed var(--line); }
 .pw-mastered-shelf > summary { font-weight: 600; color: var(--good); }

@@ -15,7 +15,7 @@ import { tokenizeText, letterClusters, summarizeMarks } from '/text-tools.js';
 import { ATTENTION_CATEGORIES, ATTENTION_PRIORITIES, ATTENTION_STATUSES } from '/attention.js';
 import { createVisitReporter } from '/family-visits.js';
 import { analyzeWord } from '/hebrew-words.js';
-import { practiceStationCard, openPracticeStudio, openWordPickerModal, starsBar, rankBanner } from '/word-practice.js';
+import { practiceStationCard, openPracticeStudio, openWordPickerModal, starsBar, rankBanner, GAME_META } from '/word-practice.js';
 
 /** Gendered Hebrew: g(student, 'קרא', 'קראה') → by the student's gender, or 'קרא/ה' when unknown. */
 const g = (st, m, f, both = `${m}/${f}`) => (st?.gender === 'f' ? f : st?.gender === 'm' ? m : both);
@@ -1483,18 +1483,42 @@ function studentPracticeSection(st, readings, practice, { onOpenPicker, onStartP
         }, 'הסרה')));
   };
 
+  let staffDifficulty = 'normal';
+  const launcher = h('div', { class: 'pw-staff-launcher' });
+  const renderLauncher = () => {
+    if (!active.length) { launcher.replaceChildren(); return; }
+    const isCh = staffDifficulty === 'challenge';
+    launcher.replaceChildren(
+      h('div', { class: 'pw-diff-bar' },
+        h('span', { class: 'small muted' }, 'רמת קושי לתרגול:'),
+        h('div', { class: 'pw-diff-switch', role: 'radiogroup', 'aria-label': 'רמת קושי' },
+          h('button', { type: 'button', role: 'radio', 'aria-checked': String(!isCh), class: !isCh ? 'on' : '', onclick: () => { staffDifficulty = 'normal'; renderLauncher(); } }, '⭐ רגיל'),
+          h('button', { type: 'button', role: 'radio', 'aria-checked': String(isCh), class: isCh ? 'on challenge' : 'challenge', onclick: () => { staffDifficulty = 'challenge'; renderLauncher(); } }, '🔥 מאתגר (×2 נקודות!)'))),
+      h('div', { class: 'pw-staff-games' },
+        GAME_META.map((gm) => h('button', {
+          type: 'button',
+          class: `pw-staff-game-btn${gm.key === 'pyramid' || gm.key === 'fluency_grid' ? ' highlight' : ''}`,
+          onclick: () => onStartPractice(gm.key, staffDifficulty),
+        }, `${gm.icon} ${gm.title}`))));
+  };
+  renderLauncher();
+
   return h('section', { class: 'card pw-staff-card' },
     h('div', { class: 'row spread' },
       h('div', {},
         h('h2', {}, '✨ מילים לאימון אישי'),
         h('p', { class: 'muted small' }, 'בוחרים 3–5 מילים מאתגרות מבדיקת קריאה ושולחים לכרטיס התלמיד/ה עם כרטיסיות מנוקדות, משפטי פירמידה, משחקי מוספיות ולוח שטף מהיר.')),
       h('div', { class: 'row' },
-        active.length ? h('button', { class: 'primary', onclick: () => onStartPractice('pyramid') }, '🔺 משפטי פירמידה עכשיו') : null,
-        active.length ? h('button', { onclick: () => onStartPractice('cards') }, '🎮 כרטיסיות ומשחקים') : null,
-        h('button', { onclick: () => onOpenPicker(null, null) }, '+ בחירת מילים לאימון'))),
+        h('button', { class: 'primary', onclick: () => onOpenPicker(null, null) }, '+ בחירת מילים לאימון'))),
+    launcher,
     (stats.points > 0 || stats.sessions > 0) ? h('div', { class: 'pw-staff-rank' },
       rankBanner(stats.points, st.gender),
-      h('div', { class: 'small muted' }, `${stats.sessions} סבבי תרגול הושלמו${stats.last_played_on ? ` · אימון אחרון: ${fmtDate(stats.last_played_on)}` : ''}`)) : null,
+      h('div', { class: 'small muted' }, [
+        `${stats.sessions} סבבי תרגול הושלמו`,
+        stats.last_played_on && `אימון אחרון: ${fmtDate(stats.last_played_on)}`,
+        stats.best_grid_ms && `⏱️ שיא לוח שטף: ${(stats.best_grid_ms / 1000).toFixed(1)} שנ׳`,
+        stats.best_pyramid_ms && `🔺 שיא פירמידה: ${(stats.best_pyramid_ms / 1000).toFixed(1)} שנ׳`,
+      ].filter(Boolean).join(' · '))) : null,
     active.length
       ? h('div', { class: 'pw-staff-list' }, active.map(wordRow))
       : h('p', { class: 'muted small empty-inline' }, 'עוד לא נשלחו מילים לאימון. לחצו "+ בחירת מילים לאימון" כדי לבחור מילים מבדיקת קריאה או להוסיף ידנית.'),
@@ -1520,10 +1544,11 @@ async function studentView(id, { prevEarned = null, promptReading = null } = {})
     api, openModal, closeModal, toast,
     onSaved: () => studentView(id),
   });
-  const startPractice = (game = 'cards') => openPracticeStudio({
+  const startPractice = (game = 'cards', difficulty = 'normal') => openPracticeStudio({
     student: st,
     practice,
     initialGame: game,
+    difficulty,
     submitPractice: (body) => api('POST', `/api/students/${id}/practice`, body),
     onUpdated: () => studentView(id),
     openModal, closeModal, toast,
