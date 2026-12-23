@@ -583,17 +583,15 @@ body.family .topbar { position: static; }
 .pw-word-pill.is-mastered { border-color: #86efac; background: #f0fdf4; }
 .pw-word-pill-text { font-family: var(--pw-serif); font-size: 1.55rem; font-weight: 700; color: var(--pw-ink); line-height: 1.5; }
 
-/* 4-game launcher grid */
-.pw-games-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: .65rem; }
+/* 3-game launcher grid */
+.pw-games-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: .65rem; }
 .pw-game-tile {
   display: flex; align-items: flex-start; gap: .7rem; text-align: start;
   padding: .85rem .9rem; border-radius: 18px; border: 2px solid var(--line); background: #fff;
   transition: transform .12s, border-color .15s, box-shadow .15s;
 }
 .pw-game-tile:hover { transform: translateY(-2px); box-shadow: 0 8px 18px -12px rgba(120, 72, 0, .45); }
-.pw-game-cards { border-color: #fde68a; background: #fffdf5; }
 .pw-game-builder { border-color: #99f6e4; background: #f0fdfa; }
-.pw-game-patterns { border-color: #e9d5ff; background: #faf5ff; }
 .pw-game-flash { border-color: #fed7aa; background: #fff7ed; }
 .pw-game-fluency_grid { border-color: #bfdbfe; background: #eff6ff; }
 .pw-game-tile.challenge { box-shadow: inset 0 0 0 1px rgba(234, 88, 12, .22); }

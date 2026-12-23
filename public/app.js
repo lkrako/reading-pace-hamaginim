@@ -1506,7 +1506,7 @@ function studentPracticeSection(st, readings, practice, { onOpenPicker, onStartP
     h('div', { class: 'row spread' },
       h('div', {},
         h('h2', {}, '✨ מילים לאימון אישי'),
-        h('p', { class: 'muted small' }, 'בוחרים 3–5 מילים מאתגרות מבדיקת קריאה ושולחים לכרטיס התלמיד/ה עם כרטיסיות מנוקדות, בנאי מילים, מוספיות, קריאת בזק ולוח שטף מהיר.')),
+        h('p', { class: 'muted small' }, 'בוחרים 3–5 מילים מאתגרות מבדיקת קריאה ושולחים לכרטיס התלמיד/ה עם בנאי מילים, קריאת בזק ולוח שטף מהיר.')),
       h('div', { class: 'row' },
         h('button', { class: 'primary', onclick: () => onOpenPicker(null, null) }, '+ בחירת מילים לאימון'))),
     launcher,
@@ -1542,7 +1542,7 @@ async function studentView(id, { prevEarned = null, promptReading = null } = {})
     api, openModal, closeModal, toast,
     onSaved: () => studentView(id),
   });
-  const startPractice = (game = 'cards', difficulty = 'normal') => openPracticeStudio({
+  const startPractice = (game = 'builder', difficulty = 'normal') => openPracticeStudio({
     student: st,
     practice,
     initialGame: game,

@@ -1,14 +1,11 @@
-// Personalized "Words for Practice" studio:
-// 1. Clean vocalized flashcards (syllables / color-coded affixes / smooth reading – no confusing grammar lectures)
-// 2. Word Builder (syllable assembly with similar distractors)
-// 3. Visual Affix Families (learn by 2-word visual analogy + audio, zero heavy grammar text)
-// 4. Rapid Flash Recognition (minimal-pair look-alikes + speed challenge)
-// 5. Rapid Fluency Grid (2-round timed repeated reading with personal best records)
+// Personalized "Words for Practice" studio – focused on the 3 proven games:
+// 1. Word Builder (syllable assembly with similar distractors)
+// 2. Rapid Flash Recognition (minimal-pair look-alikes + speed challenge)
+// 3. Rapid Fluency Grid (2-round timed repeated reading with personal best records)
 
 import {
   analyzeWord, extractMarkedWords, rankForPoints,
-  buildWordPuzzles, buildPatternQuestions, generateLookalikes,
-  buildFluencyGrid, shuffle, cleanHebrewWord,
+  buildWordPuzzles, generateLookalikes, buildFluencyGrid, shuffle, cleanHebrewWord,
 } from '/hebrew-words.js';
 
 function h(tag, props = {}, ...children) {
@@ -72,56 +69,10 @@ export function rankBanner(points = 0, gender = null) {
       : '👑 הגעת לדרגה הגבוהה ביותר!'));
 }
 
-function renderMorphWord(info, { mode = 'morph', activeSyl = -1, onTapSyl, size = 'hero' } = {}) {
-  const cls = size === 'sm' ? 'pw-word-sm' : 'pw-word-hero';
-  if (mode === 'plain') {
-    return h('div', { class: cls, dir: 'rtl' }, info.word);
-  }
-  if (mode === 'syllables') {
-    return h('div', { class: 'pw-syl-row', dir: 'rtl' },
-      info.syllables.map((syl, idx) => h('button', {
-        type: 'button',
-        class: `pw-syl-chip${activeSyl === idx ? ' active' : ''}`,
-        onclick: () => onTapSyl?.(idx, syl),
-      }, syl)));
-  }
-  const partsEl = h('div', { class: `${cls} pw-morph-word`, dir: 'rtl' });
-  let clusterOffset = 0;
-  for (const part of info.parts) {
-    const span = h('span', { class: `pw-part pw-part-${part.role}` });
-    let consumed = '';
-    let idx = clusterOffset;
-    while (idx < info.clusters.length && consumed.length < part.text.length) {
-      const cl = info.clusters[idx];
-      consumed += cl.text;
-      if (info.focusInfo && info.focusInfo.index === idx) {
-        span.append(h('span', { class: 'pw-focus-cluster', title: info.focusInfo.hint }, cl.text));
-      } else {
-        span.append(cl.text);
-      }
-      idx++;
-    }
-    clusterOffset = idx;
-    partsEl.append(span);
-  }
-  return partsEl;
-}
-
-function morphLegend(info) {
-  if (!info.prefix && !info.suffix && !info.focusInfo) return null;
-  return h('div', { class: 'pw-legend' },
-    info.prefix ? h('span', { class: 'pw-leg-item pw-leg-prefix' }, `התחלה: ${info.prefix.short}`) : null,
-    h('span', { class: 'pw-leg-item pw-leg-base' }, info.base),
-    info.suffix ? h('span', { class: 'pw-leg-item pw-leg-suffix' }, `סוף: ${info.suffix.short}`) : null,
-    info.focusInfo ? h('span', { class: 'pw-leg-item pw-leg-focus' }, `שימו לב: ${info.focusInfo.text}`) : null);
-}
-
 export const GAME_META = [
-  { key: 'cards', icon: '🃏', short: 'כרטיסיות', title: 'כרטיסיות מנוקדות', sub: 'הברות, צבעים וקריאה רצופה', reward: 5, unit: 'למילה', scales: false },
-  { key: 'builder', icon: '🧩', short: 'בנאי', title: 'בנאי המילים', sub: 'מרכיבים מילה ומתגברים על מסיחים', reward: 15, unit: 'למילה', scales: true },
-  { key: 'patterns', icon: '🔍', short: 'מוספיות', title: 'משפחת המוספיות', sub: 'התאמה לפי דוגמה בצבע ובקול', reward: 20, unit: 'לשאלה', scales: true },
-  { key: 'flash', icon: '⚡', short: 'בזק', title: 'קריאת בזק', sub: 'זיהוי מהיר בין מילים כמעט זהות', reward: 20, unit: 'למילה', scales: true },
-  { key: 'fluency_grid', icon: '⏱️', short: 'לוח שטף', title: 'לוח שטף מהיר', sub: 'קריאה חוזרת עם שעון ושבירת שיא', reward: 30, unit: 'לסיבוב', scales: true },
+  { key: 'builder', icon: '🧩', short: 'בנאי המילים', title: 'בנאי המילים', sub: 'מרכיבים מילה מחלקים ומתגברים על מסיחים', reward: 15, unit: 'למילה', scales: true },
+  { key: 'flash', icon: '⚡', short: 'קריאת בזק', title: 'קריאת בזק', sub: 'זיהוי מהיר ומדויק בין מילים כמעט זהות', reward: 20, unit: 'למילה', scales: true },
+  { key: 'fluency_grid', icon: '⏱️', short: 'לוח שטף', title: 'לוח שטף מהיר', sub: 'קריאה חוזרת עם שעון ושבירת שיא אישי', reward: 30, unit: 'לסיבוב', scales: true },
 ];
 
 // ---------- Student Card Section (/p/<token>) ----------
@@ -160,7 +111,7 @@ export function practiceStationCard({ student, practice, onStart }) {
       activeWords.map((w) => h('button', {
         type: 'button',
         class: `pw-word-pill${w.mastery >= 3 ? ' is-mastered' : ''}`,
-        onclick: () => onStart('cards', w.id, difficulty),
+        onclick: () => onStart('builder', w.id, difficulty),
       },
       h('span', { class: 'pw-word-pill-text' }, w.word),
       starsBar(w.mastery))));
@@ -208,10 +159,10 @@ export function practiceStationCard({ student, practice, onStart }) {
   return section;
 }
 
-// ---------- Interactive Practice Studio Modal (5 Activities) ----------
+// ---------- Interactive Practice Studio Modal (3 Games) ----------
 
 export function openPracticeStudio({
-  student, practice, initialGame = 'cards', initialWordId = null, difficulty = 'normal',
+  student, practice, initialGame = 'builder', initialWordId = null, difficulty = 'normal',
   submitPractice, onUpdated, openModal, closeModal, toast,
 }) {
   const activeWords = (practice?.words || []).filter((w) => w.status === 'active');
@@ -237,12 +188,9 @@ export function openPracticeStudio({
 
   function launch(gameKey, startWordId = null) {
     clearTimers();
-    if (gameKey === 'cards') renderCards(startWordId);
-    else if (gameKey === 'builder') renderBuilder();
-    else if (gameKey === 'patterns') renderPatterns();
-    else if (gameKey === 'flash') renderFlash();
+    if (gameKey === 'flash') renderFlash();
     else if (gameKey === 'fluency_grid') renderFluencyGrid();
-    else renderCards(startWordId);
+    else renderBuilder(startWordId);
   }
 
   function studioHeader(gameKey, stepIndex, totalSteps, livePoints) {
@@ -251,7 +199,7 @@ export function openPracticeStudio({
     bar.style.setProperty('width', `${Math.round(((stepIndex + 1) / Math.max(1, totalSteps)) * 100)}%`);
     const mult = isChallenge() && meta.scales ? 2 : 1;
 
-    const activityNav = h('div', { class: 'pw-studio-nav', role: 'tablist', 'aria-label': 'בחירת פעילות' },
+    const activityNav = h('div', { class: 'pw-studio-nav', role: 'tablist', 'aria-label': 'בחירת משחק' },
       GAME_META.map((gm) => h('button', {
         type: 'button',
         role: 'tab',
@@ -306,7 +254,7 @@ export function openPracticeStudio({
     const newRank = rankForPoints(newPoints, student.gender);
     const leveledUp = newRank.level > oldRank.level;
 
-    const order = ['cards', 'builder', 'patterns', 'flash', 'fluency_grid'];
+    const order = ['builder', 'flash', 'fluency_grid'];
     const nextGameKey = order[(order.indexOf(gameKey) + 1) % order.length];
     const nextMeta = GAME_META.find((m) => m.key === nextGameKey);
 
@@ -329,9 +277,7 @@ export function openPracticeStudio({
         beatRecord ? h('span', { class: 'pw-bonus-tag' }, `🏆 שיא אישי חדש: ${fmtSec(extra.duration_ms)}!`) : null,
         bonus && !beatRecord ? h('span', { class: 'pw-bonus-tag' }, `כולל בונוס (+${bonus}) 🔥`) : null),
       leveledUp ? h('div', { class: 'pw-levelup' }, `🎊 עלית לדרגה חדשה: ${newRank.icon} ${newRank.title}!`) : null,
-      h('p', { class: 'muted' }, extra.summaryText || (gameKey === 'cards'
-        ? `תרגלת ${correctCount} כרטיסיות מנוקדות!`
-        : `הצלחת ${correctCount} מתוך ${results.length} שלבים!`)),
+      h('p', { class: 'muted' }, extra.summaryText || `הצלחת ${correctCount} מתוך ${results.length} שלבים!`),
       rankBanner(newPoints, student.gender),
       h('div', { class: 'pw-summary-words', dir: 'rtl' },
         updatedWords.map((w) => h('span', { class: 'pw-word-pill static' },
@@ -343,95 +289,18 @@ export function openPracticeStudio({
             student, practice: saved?.practice || practice, initialGame: nextGameKey, difficulty: currentDifficulty,
             submitPractice, onUpdated, openModal, closeModal, toast,
           }),
-        }, `${nextMeta.icon} לפעילות הבאה: ${nextMeta.title}`),
+        }, `${nextMeta.icon} למשחק הבא: ${nextMeta.title}`),
         h('button', { type: 'button', onclick: closeModal }, 'חזרה לכרטיס'))));
   }
 
-  // ----- ACTIVITY 1: Clean Vocalized Flashcards (NO confusing grammar explanations!) -----
-  function renderCards(startWordId) {
-    const startIdx = startWordId ? Math.max(0, activeWords.findIndex((w) => w.id === startWordId)) : 0;
-    const deckWords = startIdx > 0
-      ? [...activeWords.slice(startIdx), ...activeWords.slice(0, startIdx)]
-      : activeWords;
-    // Pre-analyze the deck once with a shared excludeRelated set so no two cards repeat the same similar words.
-    const seenRelated = new Set();
-    const deckInfos = deckWords.map((entry) => analyzeWord(entry.word, {
-      customSyllables: entry.syllables,
-      focusCluster: entry.focus_cluster,
-      teacherTip: entry.teacher_tip,
-      excludeRelated: seenRelated,
-    }));
-    let idx = 0;
-    let mode = 'syllables';
-    let activeSyl = -1;
-    const practiced = new Set();
-
-    function draw() {
-      const entry = deckWords[idx];
-      const info = deckInfos[idx];
-      const doneCount = practiced.size;
-      const modeBtn = (key, label) => h('button', {
-        type: 'button', class: mode === key ? 'on' : '',
-        onclick: () => { mode = key; activeSyl = -1; draw(); },
-      }, label);
-
-      const extras = [
-        info.teacherTip ? h('p', { class: 'pw-teacher-note center' }, `📝 ${info.teacherTip}`) : null,
-        info.relatedWords.length ? h('div', { class: 'pw-related pw-related-center' },
-          h('span', { class: 'small muted' }, `${info.relatedLabel || 'עוד מילים דומות:'} `),
-          info.relatedWords.map((rw) => h('button', {
-            type: 'button', class: 'pw-related-chip', dir: 'rtl',
-            onclick: () => speakHebrew(rw),
-          }, rw))) : null,
-      ].filter(Boolean);
-
-      const card = h('div', { class: 'pw-flashcard' },
-        h('div', { class: 'pw-card-top' },
-          h('div', { class: 'pw-mode-tabs', role: 'tablist' },
-            modeBtn('syllables', 'הברות'),
-            modeBtn('morph', 'צבעי מוספיות'),
-            modeBtn('plain', 'קריאה רצופה')),
-          starsBar(entry.mastery)),
-        h('div', { class: 'pw-card-stage' },
-          renderMorphWord(info, {
-            mode,
-            activeSyl,
-            onTapSyl: (sIdx, syl) => { activeSyl = sIdx; speakHebrew(syl); draw(); },
-          }),
-          mode === 'syllables' ? h('p', { class: 'small muted center' }, 'לוחצים על כל חלק וקוראים בקול') : null,
-          mode === 'morph' ? morphLegend(info) : null,
-          canSpeakHebrew() ? h('button', {
-            type: 'button', class: 'pw-speak-btn',
-            onclick: () => speakHebrew(info.word),
-          }, '🔊 האזנה למילה') : null),
-        extras.length ? h('div', { class: 'pw-card-extras' }, extras) : null);
-
-      const isLast = idx === deckWords.length - 1;
-      const nextBtn = h('button', {
-        type: 'button', class: 'primary big',
-        onclick: () => {
-          practiced.add(entry.id);
-          if (!isLast) { idx++; activeSyl = -1; draw(); }
-          else {
-            const results = deckWords.filter((w) => practiced.has(w.id)).map((w) => ({ word_id: w.id, correct: true }));
-            finishRound('cards', results);
-          }
-        },
-      }, isLast ? '✅ קראתי שוטף – סיום ואיסוף נקודות! ⭐' : '✅ קראתי שוטף! למילה הבאה (+5⭐)');
-
-      root.replaceChildren(
-        studioHeader('cards', idx, deckWords.length, doneCount * 5),
-        card,
-        h('div', { class: 'row spread pw-studio-foot' },
-          h('button', { type: 'button', disabled: idx === 0, onclick: () => { idx--; activeSyl = -1; draw(); } }, '▶ הקודמת'),
-          nextBtn));
+  // ----- GAME 1: Hardened Word Builder (with Distractor Syllables!) -----
+  function renderBuilder(startWordId = null) {
+    let ordered = shuffle(activeWords);
+    if (startWordId) {
+      const target = ordered.find((w) => w.id === startWordId);
+      if (target) ordered = [target, ...ordered.filter((w) => w.id !== startWordId)];
     }
-    draw();
-  }
-
-  // ----- ACTIVITY 2: Hardened Word Builder (with Distractor Syllables!) -----
-  function renderBuilder() {
-    const puzzles = buildWordPuzzles(shuffle(activeWords), { difficulty: currentDifficulty });
+    const puzzles = buildWordPuzzles(ordered, { difficulty: currentDifficulty });
     let idx = 0;
     let livePoints = 0;
     const results = [];
@@ -537,97 +406,7 @@ export function openPracticeStudio({
     runStep();
   }
 
-  // ----- ACTIVITY 3: Visual Affix Families (2-word visual analogy + audio, ZERO heavy grammar text!) -----
-  function renderPatterns() {
-    const questions = buildPatternQuestions(shuffle(activeWords), { difficulty: currentDifficulty });
-    let idx = 0;
-    let livePoints = 0;
-    const results = [];
-
-    function runStep() {
-      const q = questions[idx];
-      const wordEntry = activeWords.find((w) => w.id === q.wordId);
-      const info = analyzeWord(q.word, {
-        customSyllables: wordEntry?.syllables, focusCluster: wordEntry?.focus_cluster,
-      });
-      const triedWrong = new Set();
-      let solved = false;
-      let firstTry = true;
-
-      function draw() {
-        const showMorphColors = !isChallenge() || solved;
-        let visualStage;
-
-        if (q.kind === 'analogy') {
-          const exToInfo = analyzeWord(q.analogy.exTo);
-          const ansInfo = solved ? analyzeWord(q.answer) : null;
-          visualStage = h('div', { class: 'pw-analogy-board', dir: 'rtl' },
-            h('div', { class: 'pw-analogy-row example' },
-              h('span', { class: 'pw-analogy-word' }, q.analogy.exFrom),
-              h('span', { class: 'pw-analogy-arrow', 'aria-hidden': 'true' }, '←'),
-              renderMorphWord(exToInfo, { mode: showMorphColors ? 'morph' : 'plain', size: 'sm' })),
-            h('div', { class: 'pw-analogy-row target' },
-              h('span', { class: 'pw-analogy-word' }, q.analogy.targetFrom),
-              h('span', { class: 'pw-analogy-arrow', 'aria-hidden': 'true' }, '←'),
-              solved
-                ? renderMorphWord(ansInfo, { mode: 'morph', size: 'sm' })
-                : h('span', { class: 'pw-analogy-blank' }, '?')),
-            canSpeakHebrew() ? h('button', {
-              type: 'button', class: 'pw-speak-btn',
-              onclick: () => speakHebrew(`${q.analogy.exFrom}, ${q.analogy.exTo}. ${q.analogy.targetFrom}?`),
-            }, '🔊 לשמוע את הדוגמה') : null);
-        } else {
-          visualStage = h('div', { class: 'pw-detective-word' },
-            renderMorphWord(info, { mode: showMorphColors ? 'morph' : 'plain' }),
-            canSpeakHebrew() ? h('button', {
-              type: 'button', class: 'pw-speak-btn',
-              onclick: () => speakHebrew(info.word),
-            }, '🔊 האזנה למילה') : null);
-        }
-
-        root.replaceChildren(
-          studioHeader('patterns', idx, questions.length, livePoints),
-          h('div', { class: 'pw-game-card' },
-            h('p', { class: 'pw-prompt' }, q.prompt),
-            visualStage,
-            h('div', { class: `pw-options${q.kind !== 'syllables' ? ' pw-options-2' : ''}` }, q.options.map((opt) => {
-              const isCorrect = opt === q.answer;
-              const isWrong = triedWrong.has(opt);
-              const cls = ['pw-opt', q.kind !== 'syllables' ? 'pw-opt-word' : '',
-                solved && isCorrect ? 'ok' : '', isWrong ? 'wrong' : ''].filter(Boolean).join(' ');
-              return h('button', {
-                type: 'button', class: cls, disabled: solved || isWrong,
-                onclick: () => {
-                  if (isCorrect) {
-                    solved = true;
-                    livePoints += 20;
-                    results.push({ word_id: q.wordId, correct: true, first_try: firstTry });
-                    if (q.kind !== 'syllables') speakHebrew(opt);
-                  } else {
-                    firstTry = false;
-                    triedWrong.add(opt);
-                  }
-                  draw();
-                },
-              }, opt);
-            })),
-            triedWrong.size && !solved ? h('div', { class: 'pw-feedback try' }, `👀 ${q.hint}`) : null,
-            solved ? h('div', { class: 'pw-feedback ok' }, `✨ ${q.explain} (+${isChallenge() ? 40 : 20} נק׳)`) : null,
-            solved ? h('div', { class: 'row center-row pw-studio-foot' },
-              h('button', {
-                type: 'button', class: 'primary big',
-                onclick: () => {
-                  if (idx < questions.length - 1) { idx++; runStep(); }
-                  else finishRound('patterns', results);
-                },
-              }, idx < questions.length - 1 ? 'לשאלה הבאה ←' : 'סיום ואיסוף נקודות ⭐')) : null));
-      }
-      draw();
-    }
-    runStep();
-  }
-
-  // ----- ACTIVITY 4: Rapid Fluency Flash (with Challenge Speed & Minimal Pairs!) -----
+  // ----- GAME 2: Rapid Fluency Flash (with Challenge Speed & Minimal Pairs!) -----
   function renderFlash() {
     const queue = shuffle(activeWords);
     const poolWords = activeWords.map((w) => w.word);
@@ -720,7 +499,7 @@ export function openPracticeStudio({
     runStep();
   }
 
-  // ----- ACTIVITY 5: Rapid Repeated-Reading Fluency Grid (לוח שטף מהיר + שבירת שיא!) -----
+  // ----- GAME 3: Rapid Repeated-Reading Fluency Grid (לוח שטף מהיר + שבירת שיא!) -----
   function renderFluencyGrid() {
     const prevBestMs = practice?.stats?.best_grid_ms || null;
     let round = 1;
@@ -1007,7 +786,7 @@ export async function openWordPickerModal({
 
     container.replaceChildren(
       h('h2', {}, `✨ בחירת מילים לאימון – ${student.first_name}`),
-      h('p', { class: 'muted small' }, 'המילים יוצגו בכרטיס התלמיד/ה עם כרטיסיות מנוקדות, בנאי מילים, משפחת מוספיות, קריאת בזק ולוח שטף מהיר.'),
+      h('p', { class: 'muted small' }, 'המילים יוצגו בכרטיס התלמיד/ה עם בנאי מילים, קריאת בזק ולוח שטף מהיר.'),
       readingSelect,
       candidatesBox,
       h('div', { class: 'row pw-manual-row' }, manualInput, addManualBtn),
