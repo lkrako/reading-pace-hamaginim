@@ -37,8 +37,37 @@ export function cleanHebrewWord(raw) {
 }
 
 /**
+ * Extracts the exact containing sentence from a library text around wordIndex (trimmed to 4-8 words if very long).
+ * Never invents sentences; returns '' if not found.
+ */
+export function extractSentenceForWord(textContent, wordIndex) {
+  const tokens = tokenizeText(textContent || '');
+  const pos = tokens.findIndex((t) => t.word && t.index === wordIndex);
+  if (pos === -1) return '';
+
+  const isBoundary = (t) => t.newline || /[.!?؟…]\s*$/.test(t.text);
+  let start = pos;
+  while (start > 0 && !isBoundary(tokens[start - 1])) start--;
+  let end = pos;
+  while (end < tokens.length - 1 && !isBoundary(tokens[end])) end++;
+
+  const wordPositions = [];
+  for (let i = start; i <= end; i++) {
+    if (tokens[i].word) wordPositions.push(i);
+  }
+  const targetRank = wordPositions.indexOf(pos);
+  if (wordPositions.length > 8 && targetRank !== -1) {
+    const winStartRank = Math.max(0, Math.min(targetRank - 2, wordPositions.length - 7));
+    const winEndRank = Math.min(wordPositions.length - 1, winStartRank + 6);
+    start = wordPositions[winStartRank];
+    end = wordPositions[winEndRank];
+  }
+  return tokens.slice(start, end + 1).map((t) => t.text).join('').replace(/\s+/g, ' ').trim();
+}
+
+/**
  * Extracts deduplicated challenging words from a library text + teacher's reading_marks.
- * Returns [{ word, plain, reasons: ('word'|'phrase'|'vowel')[], focusCluster: number|null, count, firstIndex }]
+ * Returns [{ word, plain, reasons: ('word'|'phrase'|'vowel')[], focusCluster: number|null, count, firstIndex, contextSentence }]
  */
 export function extractMarkedWords(textContent, readingMarks) {
   let state = { end: null, marks: [] };
@@ -80,6 +109,7 @@ export function extractMarkedWords(textContent, readingMarks) {
     } else {
       collected.set(plain, {
         word, plain, reasons: [reason], focusCluster: adjustedCluster, count: 1, firstIndex: wordIndex,
+        contextSentence: extractSentenceForWord(textContent, wordIndex),
       });
     }
   };
@@ -1169,4 +1199,273 @@ export function buildFluencyGrid(words, { difficulty = 'normal', rng = Math.rand
     }
   }
   return grid.map((item, idx) => ({ ...item, cellIndex: idx }));
+}
+
+// ---------- Game 4: Missing Vowel / Letter Cluster (השלימו את התנועה/האות החסרה) ----------
+
+const ALT_VOWELS = ['\u05B7', '\u05B4', '\u05B6', '\u05B9', '\u05BB', '\u05B8', '\u05B5'];
+const LOOKALIKE_LETTERS = {
+  ב: 'כ', כ: 'ב', ח: 'ה', ה: 'ח', ד: 'ר', ר: 'ד', ו: 'ז', ז: 'ו', מ: 'ס', ס: 'מ',
+  ט: 'ת', ת: 'ט', פ: 'כ', ע: 'צ', ש: 'ע', א: 'ע', ל: 'כ', נ: 'ג', ג: 'נ', ק: 'ר',
+};
+
+/**
+ * Builds "Missing Vowel / Letter" puzzles.
+ * Prioritizes the exact cluster the teacher marked as a vowel error (focus_cluster)!
+ */
+export function buildMissingClusterPuzzles(words, { difficulty = 'normal', rng = Math.random } = {}) {
+  const challenge = difficulty === 'challenge';
+  return words.map((entry) => {
+    const info = analyzeWord(entry.word, { focusCluster: entry.focus_cluster });
+    const cls = info.clusters;
+    let targetIdx;
+
+    if (Number.isInteger(entry.focus_cluster) && cls[entry.focus_cluster]?.isHebrew) {
+      targetIdx = entry.focus_cluster;
+    } else {
+      // Prefer a vocalized medial/initial Hebrew consonant (or vav with holam/shuruq).
+      const vocalized = cls.filter((c) => c.isHebrew && (c.hasVowel || c.hasShva));
+      const picked = vocalized.find((c) => c.index > 0 && c.index < cls.length - 1) || vocalized[0] || cls[0];
+      targetIdx = picked ? picked.index : 0;
+    }
+
+    const target = cls[targetIdx] || { text: info.word[0] || '', letter: info.word[0] || '' };
+    const seen = new Set([target.text]);
+    const distractors = [];
+    const push = (t) => { if (t && !seen.has(t)) { seen.add(t); distractors.push(t); } };
+
+    // Keep base letter + shin/sin dot + dagesh when generating vowel variants.
+    const dot = SHIN_DOT.test(target.text) ? '\u05C1' : SIN_DOT.test(target.text) ? '\u05C2' : '';
+    const dag = target.hasDagesh ? '\u05BC' : '';
+
+    if (target.isHolamMale) {
+      push('וּ'); push('וְ'); push('וָ'); push('וִ');
+    } else if (target.isShuruq) {
+      push('וֹ'); push('וְ'); push('וָ'); push('וִ');
+    } else if (hasNikud(target.text)) {
+      if (challenge && target.letter === 'ש') {
+        const flippedDot = SHIN_DOT.test(target.text) ? '\u05C2' : '\u05C1';
+        push(target.text.replace(/[\u05C1\u05C2]/, flippedDot));
+      }
+      if (challenge && target.hasDagesh && ['ב', 'כ', 'פ'].includes(target.letter)) {
+        push(target.text.replace(/\u05BC/, ''));
+      }
+      for (const v of shuffle(ALT_VOWELS, rng)) {
+        if (distractors.length >= 3) break;
+        push(target.letter + dot + dag + v);
+      }
+    } else {
+      // Unvocalized letter fallback: offer visually similar letters.
+      const alt = LOOKALIKE_LETTERS[target.letter];
+      if (alt) push(alt);
+      for (const l of shuffle(['ב', 'כ', 'ד', 'ר', 'ה', 'ח', 'ת', 'מ', 'ל', 'ש'], rng)) {
+        if (distractors.length >= 3) break;
+        push(l);
+      }
+    }
+
+    return {
+      wordId: entry.id,
+      word: info.word,
+      before: cls.slice(0, targetIdx).map((c) => c.text).join(''),
+      after: cls.slice(targetIdx + 1).map((c) => c.text).join(''),
+      answer: target.text,
+      fromTeacherMark: Number.isInteger(entry.focus_cluster) && entry.focus_cluster === targetIdx,
+      options: shuffle([target.text, ...distractors.slice(0, 3)], rng),
+    };
+  });
+}
+
+// ---------- Game 5: Spot the Impostor! (מצאו את המתחזה – הבדל אחד בניקוד/אות) ----------
+
+/** Creates a single guaranteed subtle impostor differing by ONE nikud dot or one visually similar letter. */
+export function generateSingleImpostor(word) {
+  const clean = cleanHebrewWord(word);
+  if (clean.includes('וֹ')) return clean.replace('וֹ', 'וּ');
+  if (clean.includes('וּ')) return clean.replace('וּ', 'וֹ');
+  if (clean.includes('\u05C1')) return clean.replace('\u05C1', '\u05C2');
+  if (clean.includes('\u05C2')) return clean.replace('\u05C2', '\u05C1');
+  if (clean.includes('\u05B7')) return clean.replace('\u05B7', '\u05B4');
+  if (clean.includes('\u05B4')) return clean.replace('\u05B4', '\u05B7');
+  if (clean.includes('\u05B8')) return clean.replace('\u05B8', '\u05B5');
+  if (clean.includes('\u05B5')) return clean.replace('\u05B5', '\u05B8');
+  if (clean.includes('\u05B6')) return clean.replace('\u05B6', '\u05B8');
+  if (clean.includes('\u05BC')) return clean.replace('\u05BC', '');
+  // Unvocalized fallback: swap one visually similar letter.
+  const cls = letterClusters(clean);
+  for (let i = 0; i < cls.length; i++) {
+    const alt = LOOKALIKE_LETTERS[cls[i][0]];
+    if (alt) {
+      const copy = [...cls];
+      copy[i] = alt + cls[i].slice(1);
+      return copy.join('');
+    }
+  }
+  return 'הַ' + clean;
+}
+
+/**
+ * Builds "Spot the Impostor" rounds:
+ * - normal: 4 cards (3 real + 1 impostor)
+ * - challenge: 6 cards (5 real + 1 razor-thin impostor)
+ */
+export function buildImpostorPuzzles(words, { difficulty = 'normal', rng = Math.random } = {}) {
+  const totalCards = difficulty === 'challenge' ? 6 : 4;
+  return words.map((entry) => {
+    const clean = cleanHebrewWord(entry.word);
+    const impostor = generateSingleImpostor(clean);
+    const cards = [
+      { text: impostor, isImpostor: true },
+      ...Array.from({ length: totalCards - 1 }, () => ({ text: clean, isImpostor: false })),
+    ];
+    return {
+      wordId: entry.id,
+      word: clean,
+      impostor,
+      cards: shuffle(cards, rng).map((c, idx) => ({ ...c, id: idx })),
+    };
+  });
+}
+
+// ---------- Game 6: Vocalized Memory Match (משחק הזיכרון המנוקד) ----------
+
+/**
+ * Builds a Memory Match deck (3-5 pairs = 6-10 cards):
+ * - normal: word <-> identical word
+ * - challenge: vocalized word <-> syllable breakdown ("מִשְׁ · פָּ · חָה")
+ */
+export function buildMemoryDeck(words, { difficulty = 'normal', rng = Math.random } = {}) {
+  const challenge = difficulty === 'challenge';
+  const chosen = words.slice(0, 5);
+  const cards = [];
+  for (const entry of chosen) {
+    const info = analyzeWord(entry.word, { customSyllables: entry.syllables });
+    const sylText = info.syllables.length >= 2 ? info.syllables.join(' · ') : info.word;
+    cards.push({ id: `${entry.id}:a`, pairId: entry.id, word: info.word, display: info.word, kind: 'word' });
+    cards.push({
+      id: `${entry.id}:b`, pairId: entry.id, word: info.word,
+      display: challenge ? sylText : info.word,
+      kind: challenge && info.syllables.length >= 2 ? 'syllables' : 'word',
+    });
+  }
+  return shuffle(cards, rng);
+}
+
+// ---------- Game 7: Word Hunter (צייד המילים – איתור כל המופעים בלוח) ----------
+
+/**
+ * Builds a 12-cell Word Hunter board for a target word:
+ * - normal: 4 copies of target + 8 look-alikes/distractors
+ * - challenge: 3 copies of target + 9 close minimal-pair look-alikes
+ */
+export function buildWordHunterBoard(entry, pool = [], { difficulty = 'normal', rng = Math.random } = {}) {
+  const challenge = difficulty === 'challenge';
+  const clean = cleanHebrewWord(entry.word);
+  const targetCount = challenge ? 3 : 4;
+  const lookalikes = generateLookalikes(clean, pool, { difficulty: 'challenge', rng }).filter((w) => w !== clean);
+  const extraDistractors = [
+    generateSingleImpostor(clean),
+    ...lookalikes,
+    ...pool.map(cleanHebrewWord).filter((w) => w && w !== clean),
+  ].filter(Boolean);
+
+  const cells = [];
+  for (let i = 0; i < targetCount; i++) cells.push({ text: clean, isTarget: true });
+  let idx = 0;
+  while (cells.length < 12) {
+    const pick = extraDistractors[idx % Math.max(1, extraDistractors.length)] || ('הַ' + clean);
+    cells.push({ text: pick === clean ? generateSingleImpostor(clean) : pick, isTarget: false });
+    idx++;
+  }
+  return {
+    wordId: entry.id,
+    word: clean,
+    targetCount,
+    cells: shuffle(cells, rng).map((c, i) => ({ ...c, id: i })),
+  };
+}
+
+// ---------- Game 8: Vocalized -> Unvocalized Bridge (ממנוקד לבלי ניקוד) ----------
+
+/**
+ * Builds a matching board pairing each vocalized practice word with its unvocalized form.
+ * In challenge mode, adds 1 extra unvocalized distractor so the final match is never free!
+ */
+export function buildUnvocalizedMatching(words, { difficulty = 'normal', rng = Math.random } = {}) {
+  const challenge = difficulty === 'challenge';
+  const chosen = words.slice(0, 5);
+  const right = chosen.map((w) => ({ wordId: w.id, word: cleanHebrewWord(w.word), plain: stripNikud(cleanHebrewWord(w.word)) }));
+  const left = right.map((r) => ({ id: String(r.wordId), wordId: r.wordId, plain: r.plain, distractor: false }));
+
+  if (challenge && right.length) {
+    const existingPlains = new Set(right.map((r) => r.plain));
+    const base = right[0];
+    const candidates = [
+      stripNikud(generateSingleImpostor(base.word)),
+      ...generateLookalikes(base.word, [], { difficulty: 'challenge', rng }).map(stripNikud),
+      'ה' + base.plain,
+      'ו' + base.plain,
+    ].filter((p) => p && !existingPlains.has(p));
+    if (candidates[0]) left.push({ id: 'distractor', wordId: null, plain: candidates[0], distractor: true });
+  }
+
+  return {
+    right: shuffle(right, rng),
+    left: shuffle(left, rng),
+  };
+}
+
+// ---------- Game 9: Real-Text Sentence Practice (משפטים אמיתיים מתוך הסיפור – ללא משפטים מומצאים!) ----------
+
+/**
+ * Builds authentic sentence-level exercises STRICTLY from real context_sentence values
+ * extracted from the reading text (or written by the teacher). Never invents fake sentences!
+ * Alternates between:
+ *  - 'cloze': real story sentence with blank for the target word + 4 look-alike choices
+ *  - 'scramble': real 4-7 word story sentence scrambled into vocalized word tiles to reorder
+ */
+export function buildRealSentenceExercises(words, { difficulty = 'normal', rng = Math.random } = {}) {
+  const pool = words.map((w) => w.word);
+  const out = [];
+  for (const entry of words) {
+    const raw = String(entry.context_sentence || '').trim();
+    if (!raw) continue;
+    const cleanWord = cleanHebrewWord(entry.word);
+    const plainWord = stripNikud(cleanWord);
+    const wordTokens = tokenizeText(raw).filter((t) => t.word).map((t) => t.text);
+    const targetIdx = wordTokens.findIndex((t) => stripNikud(cleanHebrewWord(t)) === plainWord);
+    if (wordTokens.length < 3 || targetIdx === -1) continue;
+
+    const canScramble = wordTokens.length >= 4 && wordTokens.length <= 7;
+    const kind = canScramble && out.length % 2 === 1 ? 'scramble' : 'cloze';
+    if (kind === 'scramble') {
+      const tiles = wordTokens.map((text, idx) => ({ id: idx, text, isTarget: idx === targetIdx }));
+      let scrambled = shuffle(tiles, rng);
+      if (scrambled.every((t, i) => t.id === i)) scrambled = [...scrambled.slice(1), scrambled[0]];
+      out.push({
+        wordId: entry.id,
+        word: cleanWord,
+        kind: 'scramble',
+        sentence: wordTokens.join(' '),
+        tokens: wordTokens,
+        targetIdx,
+        scrambled,
+      });
+    } else {
+      const targetDisplay = wordTokens[targetIdx];
+      const clozeSentence = wordTokens.map((t, i) => (i === targetIdx ? '________' : t)).join(' ');
+      const options = generateLookalikes(cleanWord, pool, { difficulty, rng });
+      out.push({
+        wordId: entry.id,
+        word: cleanWord,
+        kind: 'cloze',
+        sentence: wordTokens.join(' '),
+        clozeSentence,
+        answer: cleanWord,
+        targetDisplay,
+        options,
+      });
+    }
+  }
+  return out;
 }

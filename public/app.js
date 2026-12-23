@@ -15,7 +15,7 @@ import { tokenizeText, letterClusters, summarizeMarks } from '/text-tools.js';
 import { ATTENTION_CATEGORIES, ATTENTION_PRIORITIES, ATTENTION_STATUSES } from '/attention.js';
 import { createVisitReporter } from '/family-visits.js';
 import { analyzeWord } from '/hebrew-words.js';
-import { practiceStationCard, openPracticeStudio, openWordPickerModal, starsBar, rankBanner, GAME_META } from '/word-practice.js';
+import { practiceStationCard, openPracticeStudio, openWordPickerModal, starsBar, rankBanner, availableGamesFor } from '/word-practice.js';
 
 /** Gendered Hebrew: g(student, 'קרא', 'קראה') → by the student's gender, or 'קרא/ה' when unknown. */
 const g = (st, m, f, both = `${m}/${f}`) => (st?.gender === 'f' ? f : st?.gender === 'm' ? m : both);
@@ -1461,6 +1461,7 @@ function studentPracticeSection(st, readings, practice, { onOpenPicker, onStartP
           starsBar(w.mastery),
           w.status === 'mastered' ? h('span', { class: 'badge ok' }, 'נלמד') : null),
         h('div', { class: 'small muted' }, info.syllables.join(' · ')),
+        w.context_sentence ? h('div', { class: 'small muted', dir: 'rtl' }, `📖 ${w.context_sentence}`) : null,
         w.teacher_tip ? h('div', { class: 'small pw-staff-tip' }, `📝 ${w.teacher_tip}`) : null,
         h('div', { class: 'small muted' }, w.practice_count ? `תורגל ${w.practice_count} פעמים` : 'עוד לא תורגל')),
       h('div', { class: 'row' },
@@ -1494,9 +1495,9 @@ function studentPracticeSection(st, readings, practice, { onOpenPicker, onStartP
           h('button', { type: 'button', role: 'radio', 'aria-checked': String(!isCh), class: !isCh ? 'on' : '', onclick: () => { staffDifficulty = 'normal'; renderLauncher(); } }, '⭐ רגיל'),
           h('button', { type: 'button', role: 'radio', 'aria-checked': String(isCh), class: isCh ? 'on challenge' : 'challenge', onclick: () => { staffDifficulty = 'challenge'; renderLauncher(); } }, '🔥 מאתגר (×2 נקודות!)'))),
       h('div', { class: 'pw-staff-games' },
-        GAME_META.map((gm) => h('button', {
+        availableGamesFor(active).map((gm) => h('button', {
           type: 'button',
-          class: `pw-staff-game-btn${gm.key === 'fluency_grid' || gm.key === 'flash' ? ' highlight' : ''}`,
+          class: `pw-staff-game-btn${gm.key === 'fluency_grid' || gm.key === 'sentences' ? ' highlight' : ''}`,
           onclick: () => onStartPractice(gm.key, staffDifficulty),
         }, `${gm.icon} ${gm.title}`))));
   };
@@ -1506,7 +1507,7 @@ function studentPracticeSection(st, readings, practice, { onOpenPicker, onStartP
     h('div', { class: 'row spread' },
       h('div', {},
         h('h2', {}, '✨ מילים לאימון אישי'),
-        h('p', { class: 'muted small' }, 'בוחרים 3–5 מילים מאתגרות מבדיקת קריאה ושולחים לכרטיס התלמיד/ה עם בנאי מילים, קריאת בזק ולוח שטף מהיר.')),
+        h('p', { class: 'muted small' }, 'בוחרים 3–5 מילים מאתגרות מבדיקת קריאה ושולחים לכרטיס התלמיד/ה עם משחקי דיוק, זיכרון, שטף מהיר ומשפטים מהטקסט.')),
       h('div', { class: 'row' },
         h('button', { class: 'primary', onclick: () => onOpenPicker(null, null) }, '+ בחירת מילים לאימון'))),
     launcher,

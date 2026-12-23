@@ -217,4 +217,13 @@ test('challenge mode x2 multiplier and fluency grid personal-best records work e
   assert.equal(grid2.data.beat_record, true);
   assert.equal(grid2.data.points_earned, 90);
   assert.equal(grid2.data.practice.stats.best_grid_ms, 15000);
+
+  // All new game types persist and score accurately on the server.
+  for (const gt of ['missing_vowel', 'impostor', 'memory', 'word_hunter', 'unvocalized', 'sentences']) {
+    const r = await call('POST', `/api/family/${tokenB}/practice`, {
+      body: { game_type: gt, difficulty: 'normal', results: ids.map((id) => ({ word_id: id, correct: true, first_try: true })) },
+    });
+    assert.equal(r.status, 200, `${gt} should succeed`);
+    assert.ok(r.data.points_earned > 0, `${gt} should award points`);
+  }
 });

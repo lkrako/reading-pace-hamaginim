@@ -1,11 +1,15 @@
-// Personalized "Words for Practice" studio – focused on the 3 proven games:
-// 1. Word Builder (syllable assembly with similar distractors)
-// 2. Rapid Flash Recognition (minimal-pair look-alikes + speed challenge)
-// 3. Rapid Fluency Grid (2-round timed repeated reading with personal best records)
+// Personalized "Words for Practice" studio – accurate, zero-jargon games built strictly on the student's words
+// (plus authentic sentence games when words come with real sentences from the reading text):
+// 1. Word Builder         2. Missing Vowel/Letter   3. Spot the Impostor
+// 4. Rapid Flash          5. Word Hunter            6. Memory Match
+// 7. Vocalized -> Plain   8. Rapid Fluency Grid     9. Story Sentences (real text only)
 
 import {
-  analyzeWord, extractMarkedWords, rankForPoints,
-  buildWordPuzzles, generateLookalikes, buildFluencyGrid, shuffle, cleanHebrewWord,
+  analyzeWord, extractMarkedWords, rankForPoints, hasNikud,
+  buildWordPuzzles, generateLookalikes, buildFluencyGrid,
+  buildMissingClusterPuzzles, buildImpostorPuzzles, buildMemoryDeck,
+  buildWordHunterBoard, buildUnvocalizedMatching, buildRealSentenceExercises,
+  shuffle, cleanHebrewWord,
 } from '/hebrew-words.js';
 
 function h(tag, props = {}, ...children) {
@@ -70,10 +74,28 @@ export function rankBanner(points = 0, gender = null) {
 }
 
 export const GAME_META = [
-  { key: 'builder', icon: '🧩', short: 'בנאי המילים', title: 'בנאי המילים', sub: 'מרכיבים מילה מחלקים ומתגברים על מסיחים', reward: 15, unit: 'למילה', scales: true },
-  { key: 'flash', icon: '⚡', short: 'קריאת בזק', title: 'קריאת בזק', sub: 'זיהוי מהיר ומדויק בין מילים כמעט זהות', reward: 20, unit: 'למילה', scales: true },
+  { key: 'builder', icon: '🧩', short: 'בנאי מילים', title: 'בנאי המילים', sub: 'מרכיבים מילה מחלקים ומתגברים על מסיחים', reward: 15, unit: 'למילה', scales: true },
+  { key: 'missing_vowel', icon: '🎯', short: 'התנועה החסרה', title: 'התנועה החסרה', sub: 'משלימים את האות והניקוד המדויק', reward: 20, unit: 'למילה', scales: true },
+  { key: 'impostor', icon: '🕵️‍♂️', short: 'המתחזה', title: 'מצאו את המתחזה', sub: 'מזהים מילה אחת עם ניקוד שונה', reward: 20, unit: 'למילה', scales: true },
+  { key: 'flash', icon: '⚡', short: 'בזק', title: 'קריאת בזק', sub: 'זיהוי מהיר ומדויק בין מילים כמעט זהות', reward: 20, unit: 'למילה', scales: true },
+  { key: 'word_hunter', icon: '🫧', short: 'צייד מילים', title: 'צייד המילים', sub: 'מוצאים את כל המופעים של המילה בלוח', reward: 20, unit: 'ללוח', scales: true },
+  { key: 'memory', icon: '🧠', short: 'זיכרון', title: 'משחק הזיכרון', sub: 'התאמת זוגות (במאתגר: מילה מול הברות!)', reward: 15, unit: 'לזוג', scales: true },
+  { key: 'unvocalized', icon: '🔓', short: 'בלי ניקוד', title: 'ממנוקד לבלי ניקוד', sub: 'מחברים כל מילה לצורה שלה בלי ניקוד', reward: 20, unit: 'לזוג', scales: true },
   { key: 'fluency_grid', icon: '⏱️', short: 'לוח שטף', title: 'לוח שטף מהיר', sub: 'קריאה חוזרת עם שעון ושבירת שיא אישי', reward: 30, unit: 'לסיבוב', scales: true },
+  { key: 'sentences', icon: '📖', short: 'משפטים מהסיפור', title: 'משפטים מהסיפור', sub: 'השלמה וסידור משפטים אמיתיים מהטקסט', reward: 25, unit: 'למשפט', scales: true },
 ];
+
+/** Returns only games that make sense for this student's active words (e.g. sentences only with real text sentences). */
+export function availableGamesFor(activeWords = []) {
+  const hasRealSentences = buildRealSentenceExercises(activeWords).length > 0;
+  const anyNikud = activeWords.some((w) => hasNikud(w.word));
+  return GAME_META.filter((gm) => {
+    if (gm.key === 'sentences') return hasRealSentences;
+    if (gm.key === 'unvocalized') return anyNikud && activeWords.length >= 2;
+    if (gm.key === 'memory') return activeWords.length >= 2;
+    return true;
+  });
+}
 
 // ---------- Student Card Section (/p/<token>) ----------
 
@@ -90,6 +112,7 @@ export function practiceStationCard({ student, practice, onStart }) {
 
   function render() {
     const isChallenge = difficulty === 'challenge';
+    const games = availableGamesFor(activeWords);
     section.classList.toggle('is-challenge', isChallenge);
 
     const diffToggle = activeWords.length ? h('div', { class: 'pw-diff-bar' },
@@ -117,7 +140,7 @@ export function practiceStationCard({ student, practice, onStart }) {
       starsBar(w.mastery))));
 
     const gamesGrid = activeWords.length ? h('div', { class: 'pw-games-grid' },
-      GAME_META.map((gm) => {
+      games.map((gm) => {
         const mult = isChallenge && gm.scales ? 2 : 1;
         const pts = gm.reward * mult;
         return h('button', {
@@ -159,7 +182,7 @@ export function practiceStationCard({ student, practice, onStart }) {
   return section;
 }
 
-// ---------- Interactive Practice Studio Modal (3 Games) ----------
+// ---------- Interactive Practice Studio Modal ----------
 
 export function openPracticeStudio({
   student, practice, initialGame = 'builder', initialWordId = null, difficulty = 'normal',
@@ -170,6 +193,7 @@ export function openPracticeStudio({
     toast('אין כרגע מילים פעילות לאימון');
     return;
   }
+  const games = availableGamesFor(activeWords);
   const prevPoints = practice?.stats?.points || 0;
   let currentDifficulty = difficulty === 'challenge' ? 'challenge' : 'normal';
   const isChallenge = () => currentDifficulty === 'challenge';
@@ -188,19 +212,26 @@ export function openPracticeStudio({
 
   function launch(gameKey, startWordId = null) {
     clearTimers();
-    if (gameKey === 'flash') renderFlash();
-    else if (gameKey === 'fluency_grid') renderFluencyGrid();
+    const valid = games.some((gm) => gm.key === gameKey) ? gameKey : 'builder';
+    if (valid === 'missing_vowel') renderMissingVowel();
+    else if (valid === 'impostor') renderImpostor();
+    else if (valid === 'flash') renderFlash();
+    else if (valid === 'word_hunter') renderWordHunter();
+    else if (valid === 'memory') renderMemory();
+    else if (valid === 'unvocalized') renderUnvocalized();
+    else if (valid === 'fluency_grid') renderFluencyGrid();
+    else if (valid === 'sentences') renderSentences();
     else renderBuilder(startWordId);
   }
 
   function studioHeader(gameKey, stepIndex, totalSteps, livePoints) {
-    const meta = GAME_META.find((m) => m.key === gameKey) || GAME_META[0];
+    const meta = games.find((m) => m.key === gameKey) || games[0];
     const bar = h('span');
     bar.style.setProperty('width', `${Math.round(((stepIndex + 1) / Math.max(1, totalSteps)) * 100)}%`);
     const mult = isChallenge() && meta.scales ? 2 : 1;
 
     const activityNav = h('div', { class: 'pw-studio-nav', role: 'tablist', 'aria-label': 'בחירת משחק' },
-      GAME_META.map((gm) => h('button', {
+      games.map((gm) => h('button', {
         type: 'button',
         role: 'tab',
         'aria-selected': String(gm.key === gameKey),
@@ -254,9 +285,9 @@ export function openPracticeStudio({
     const newRank = rankForPoints(newPoints, student.gender);
     const leveledUp = newRank.level > oldRank.level;
 
-    const order = ['builder', 'flash', 'fluency_grid'];
+    const order = games.map((gm) => gm.key);
     const nextGameKey = order[(order.indexOf(gameKey) + 1) % order.length];
-    const nextMeta = GAME_META.find((m) => m.key === nextGameKey);
+    const nextMeta = games.find((m) => m.key === nextGameKey) || games[0];
 
     const confetti = h('div', { class: 'confetti', 'aria-hidden': 'true' }, Array.from({ length: 28 }, (_, i) => {
       const piece = h('i');
@@ -293,7 +324,7 @@ export function openPracticeStudio({
         h('button', { type: 'button', onclick: closeModal }, 'חזרה לכרטיס'))));
   }
 
-  // ----- GAME 1: Hardened Word Builder (with Distractor Syllables!) -----
+  // ----- GAME 1: Word Builder (with Distractor Syllables!) -----
   function renderBuilder(startWordId = null) {
     let ordered = shuffle(activeWords);
     if (startWordId) {
@@ -364,8 +395,7 @@ export function openPracticeStudio({
             tray,
             pool,
             feedback ? h('div', { class: `pw-feedback ${feedback.ok ? 'ok' : 'try'}` }, feedback.msg) : null,
-            solved ? h('div', { class: 'pw-solved-box' },
-              h('div', { class: 'pw-word-hero', dir: 'rtl' }, puz.word)) : null,
+            solved ? h('div', { class: 'pw-solved-box' }, h('div', { class: 'pw-word-hero', dir: 'rtl' }, puz.word)) : null,
             h('div', { class: 'row spread pw-studio-foot' },
               solved ? h('span') : h('div', { class: 'row' },
                 hintBtn,
@@ -406,7 +436,124 @@ export function openPracticeStudio({
     runStep();
   }
 
-  // ----- GAME 2: Rapid Fluency Flash (with Challenge Speed & Minimal Pairs!) -----
+  // ----- GAME 2: Missing Vowel / Letter Cluster (השלימו את התנועה החסרה!) -----
+  function renderMissingVowel() {
+    const puzzles = buildMissingClusterPuzzles(shuffle(activeWords), { difficulty: currentDifficulty });
+    let idx = 0;
+    let livePoints = 0;
+    const results = [];
+
+    function runStep() {
+      const puz = puzzles[idx];
+      const triedWrong = new Set();
+      let solved = false;
+      let firstTry = true;
+
+      function draw() {
+        const wordDisplay = h('div', { class: 'pw-missing-word', dir: 'rtl' },
+          puz.before ? h('span', {}, puz.before) : null,
+          h('span', { class: `pw-missing-slot${solved ? ' ok' : ''}` }, solved ? puz.answer : '?'),
+          puz.after ? h('span', {}, puz.after) : null);
+
+        root.replaceChildren(
+          studioHeader('missing_vowel', idx, puzzles.length, livePoints),
+          h('div', { class: 'pw-game-card' },
+            puz.fromTeacherMark ? h('div', { class: 'pw-clue-pill' }, '🎯 תנועה שסומנה לאימון בבדיקה') : null,
+            h('p', { class: 'pw-prompt' }, 'הקשיבו למילה ובחרו את האות עם הניקוד הנכון:'),
+            wordDisplay,
+            canSpeakHebrew() ? h('button', { type: 'button', class: 'pw-speak-btn', onclick: () => speakHebrew(puz.word) }, '🔊 לשמוע את המילה') : null,
+            h('div', { class: 'pw-cluster-opts', dir: 'rtl' }, puz.options.map((opt) => {
+              const isCorrect = opt === puz.answer;
+              const isWrong = triedWrong.has(opt);
+              const cls = ['pw-cluster-btn', solved && isCorrect ? 'ok' : '', isWrong ? 'wrong' : ''].filter(Boolean).join(' ');
+              return h('button', {
+                type: 'button', class: cls, disabled: solved || isWrong,
+                onclick: () => {
+                  if (isCorrect) {
+                    solved = true;
+                    const pts = 20 + (firstTry ? 5 : 0);
+                    livePoints += pts;
+                    results.push({ word_id: puz.wordId, correct: true, first_try: firstTry });
+                    speakHebrew(puz.word);
+                  } else {
+                    firstTry = false;
+                    triedWrong.add(opt);
+                  }
+                  draw();
+                },
+              }, opt);
+            })),
+            triedWrong.size && !solved ? h('div', { class: 'pw-feedback try' }, 'הקשיבו שוב לצליל ובדקו את הנקודות של הניקוד!') : null,
+            solved ? h('div', { class: 'pw-feedback ok' }, `🎯 בול! "${puz.word}" (+${(20 + (firstTry ? 5 : 0)) * (isChallenge() ? 2 : 1)} נק׳)`) : null,
+            solved ? h('div', { class: 'row center-row pw-studio-foot' },
+              h('button', {
+                type: 'button', class: 'primary big',
+                onclick: () => {
+                  if (idx < puzzles.length - 1) { idx++; runStep(); }
+                  else finishRound('missing_vowel', results);
+                },
+              }, idx < puzzles.length - 1 ? 'למילה הבאה ←' : 'סיום ואיסוף נקודות ⭐')) : null));
+      }
+      draw();
+      speakHebrew(puz.word);
+    }
+    runStep();
+  }
+
+  // ----- GAME 3: Spot the Impostor! (מצאו את המתחזה – 3 נכונות ו-1 שונה, ובמאתגר 5 נכונות ו-1 שונה) -----
+  function renderImpostor() {
+    const puzzles = buildImpostorPuzzles(shuffle(activeWords), { difficulty: currentDifficulty });
+    let idx = 0;
+    let livePoints = 0;
+    const results = [];
+
+    function runStep() {
+      const puz = puzzles[idx];
+      const triedWrong = new Set();
+      let solved = false;
+      let firstTry = true;
+
+      function draw() {
+        root.replaceChildren(
+          studioHeader('impostor', idx, puzzles.length, livePoints),
+          h('div', { class: 'pw-game-card' },
+            h('p', { class: 'pw-prompt' }, `🕵️‍♂️ מצאו את המתחזה! מילה אחת מתוך ${puz.cards.length} כתובה אחרת:`),
+            h('div', { class: `pw-options ${puz.cards.length > 4 ? 'pw-options-3' : 'pw-options-2'}`, dir: 'rtl' }, puz.cards.map((card) => {
+              const isWrong = triedWrong.has(card.id);
+              const cls = ['pw-opt pw-opt-word', solved && card.isImpostor ? 'impostor-caught' : '',
+                solved && !card.isImpostor ? 'ok-soft' : '', isWrong ? 'wrong' : ''].filter(Boolean).join(' ');
+              return h('button', {
+                type: 'button', class: cls, disabled: solved || isWrong,
+                onclick: () => {
+                  if (card.isImpostor) {
+                    solved = true;
+                    livePoints += 20;
+                    results.push({ word_id: puz.wordId, correct: true, first_try: firstTry });
+                  } else {
+                    firstTry = false;
+                    triedWrong.add(card.id);
+                  }
+                  draw();
+                },
+              }, card.text);
+            })),
+            triedWrong.size && !solved ? h('div', { class: 'pw-feedback try' }, 'זו מילה אמיתית! חפשו את המילה שבה נקודת ניקוד אחת שונה 👀') : null,
+            solved ? h('div', { class: 'pw-feedback ok' }, `🕵️‍♂️ תפסת את המתחזה! "${puz.impostor}" במקום "${puz.word}" (+${isChallenge() ? 40 : 20} נק׳)`) : null,
+            solved ? h('div', { class: 'row center-row pw-studio-foot' },
+              h('button', {
+                type: 'button', class: 'primary big',
+                onclick: () => {
+                  if (idx < puzzles.length - 1) { idx++; runStep(); }
+                  else finishRound('impostor', results);
+                },
+              }, idx < puzzles.length - 1 ? 'לשלב הבא ←' : 'סיום ואיסוף נקודות ⭐')) : null));
+      }
+      draw();
+    }
+    runStep();
+  }
+
+  // ----- GAME 4: Rapid Fluency Flash -----
   function renderFlash() {
     const queue = shuffle(activeWords);
     const poolWords = activeWords.map((w) => w.word);
@@ -428,10 +575,7 @@ export function openPracticeStudio({
         clearTimers();
         phase = 'show';
         draw();
-        activeTimer = setTimeout(() => {
-          phase = 'pick';
-          draw();
-        }, flashMs);
+        activeTimer = setTimeout(() => { phase = 'pick'; draw(); }, flashMs);
       }
 
       function draw() {
@@ -499,7 +643,193 @@ export function openPracticeStudio({
     runStep();
   }
 
-  // ----- GAME 3: Rapid Repeated-Reading Fluency Grid (לוח שטף מהיר + שבירת שיא!) -----
+  // ----- GAME 5: Word Hunter (צייד המילים – לאתר את כל המופעים המדויקים בלוח) -----
+  function renderWordHunter() {
+    const queue = shuffle(activeWords).slice(0, Math.min(4, activeWords.length));
+    const pool = activeWords.map((w) => w.word);
+    let idx = 0;
+    let livePoints = 0;
+    const results = [];
+
+    function runStep() {
+      const board = buildWordHunterBoard(queue[idx], pool, { difficulty: currentDifficulty });
+      const found = new Set();
+      let wrongId = null;
+      let mistakes = 0;
+      let hideTarget = isChallenge();
+
+      if (isChallenge()) {
+        hideTarget = false;
+        activeTimer = setTimeout(() => { hideTarget = true; draw(); }, 1800);
+      }
+
+      function draw() {
+        const solved = found.size >= board.targetCount;
+        root.replaceChildren(
+          studioHeader('word_hunter', idx, queue.length, livePoints),
+          h('div', { class: 'pw-game-card' },
+            h('div', { class: 'row spread' },
+              h('span', { class: 'pw-clue-pill' }, `🫧 נמצאו ${found.size} מתוך ${board.targetCount}`),
+              canSpeakHebrew() ? h('button', { type: 'button', class: 'link small', onclick: () => speakHebrew(board.word) }, '🔊 לשמוע') : null),
+            h('div', { class: 'pw-hunter-target' },
+              hideTarget && !solved
+                ? h('button', { type: 'button', class: 'link', onclick: () => { hideTarget = false; draw(); activeTimer = setTimeout(() => { hideTarget = true; draw(); }, 1400); } }, '👀 הצצה במילת המטרה')
+                : [h('span', { class: 'small muted' }, 'מצאו את כל המופעים של:'), h('div', { class: 'pw-word-sm', dir: 'rtl' }, board.word)]),
+            h('div', { class: 'pw-fluency-grid', dir: 'rtl' }, board.cells.map((cell) => {
+              const isFound = found.has(cell.id);
+              const isWrongNow = wrongId === cell.id;
+              return h('button', {
+                type: 'button',
+                class: `pw-fcell pw-hunter-cell${isFound ? ' found' : ''}${isWrongNow ? ' shake wrong-hit' : ''}`,
+                disabled: solved || isFound,
+                onclick: () => {
+                  if (cell.isTarget) {
+                    found.add(cell.id);
+                    wrongId = null;
+                    if (found.size >= board.targetCount) {
+                      livePoints += 20;
+                      results.push({ word_id: board.wordId, correct: true, first_try: mistakes === 0 });
+                      speakHebrew(board.word);
+                    }
+                  } else {
+                    mistakes++;
+                    wrongId = cell.id;
+                  }
+                  draw();
+                },
+              }, cell.text);
+            })),
+            wrongId !== null && !solved ? h('div', { class: 'pw-feedback try' }, 'זו מילה דומה – שימו לב לניקוד המדויק!') : null,
+            solved ? h('div', { class: 'pw-feedback ok' }, `🫧 מצאת את כל ${board.targetCount} המופעים של "${board.word}"! (+${isChallenge() ? 40 : 20} נק׳)`) : null,
+            solved ? h('div', { class: 'row center-row pw-studio-foot' },
+              h('button', {
+                type: 'button', class: 'primary big',
+                onclick: () => {
+                  if (idx < queue.length - 1) { idx++; runStep(); }
+                  else finishRound('word_hunter', results);
+                },
+              }, idx < queue.length - 1 ? 'למילה הבאה ←' : 'סיום ואיסוף נקודות ⭐')) : null));
+      }
+      draw();
+    }
+    runStep();
+  }
+
+  // ----- GAME 6: Vocalized Memory Match (משחק הזיכרון המנוקד) -----
+  function renderMemory() {
+    const deck = buildMemoryDeck(activeWords, { difficulty: currentDifficulty });
+    const totalPairs = deck.length / 2;
+    const matched = new Set();
+    let flipped = [];
+    let flips = 0;
+    let locked = false;
+
+    function draw() {
+      const done = matched.size >= totalPairs;
+      root.replaceChildren(
+        studioHeader('memory', Math.min(matched.size, totalPairs - 1), totalPairs, matched.size * 15),
+        h('div', { class: 'pw-game-card' },
+          h('div', { class: 'row spread' },
+            h('span', { class: 'pw-clue-pill' }, isChallenge() ? '🧠 חברו כל מילה לפירוק ההברות שלה!' : '🧠 מצאו את כל הזוגות הזהים'),
+            h('span', { class: 'small muted' }, `זוגות: ${matched.size}/${totalPairs} · היפוכים: ${flips}`)),
+          h('div', { class: `pw-mem-grid${deck.length >= 8 ? ' wide' : ''}`, dir: 'rtl' }, deck.map((card) => {
+            const isOpen = matched.has(card.pairId) || flipped.some((f) => f.id === card.id);
+            const isMatched = matched.has(card.pairId);
+            return h('button', {
+              type: 'button',
+              class: `pw-mem-card${isOpen ? ' open' : ''}${isMatched ? ' matched' : ''}${card.kind === 'syllables' ? ' syl' : ''}`,
+              disabled: locked || isOpen,
+              onclick: () => {
+                flipped.push(card);
+                flips++;
+                if (card.kind === 'word') speakHebrew(card.word);
+                if (flipped.length === 2) {
+                  const [a, b] = flipped;
+                  if (a.pairId === b.pairId) {
+                    matched.add(a.pairId);
+                    flipped = [];
+                    if (matched.size >= totalPairs) {
+                      const efficient = flips <= totalPairs * 3;
+                      const results = activeWords.slice(0, totalPairs).map((w) => ({ word_id: w.id, correct: true }));
+                      activeTimer = setTimeout(() => finishRound('memory', results, {
+                        efficient,
+                        summaryText: `מצאת את כל ${totalPairs} הזוגות ב־${flips} היפוכים!`,
+                      }), 550);
+                    }
+                  } else {
+                    locked = true;
+                    activeTimer = setTimeout(() => { flipped = []; locked = false; draw(); }, 950);
+                  }
+                }
+                draw();
+              },
+            }, isOpen ? card.display : '?');
+          })),
+          done ? h('div', { class: 'pw-feedback ok' }, '🎉 מצאת את כל הזוגות!') : null));
+    }
+    draw();
+  }
+
+  // ----- GAME 7: Vocalized -> Unvocalized Bridge (ממנוקד לבלי ניקוד) -----
+  function renderUnvocalized() {
+    const board = buildUnvocalizedMatching(activeWords, { difficulty: currentDifficulty });
+    const totalPairs = board.right.length;
+    const matched = new Set(); // wordIds
+    let pickedRight = null;
+    let wrongFlash = false;
+    let mistakes = 0;
+
+    function draw() {
+      root.replaceChildren(
+        studioHeader('unvocalized', Math.min(matched.size, totalPairs - 1), totalPairs, matched.size * 20),
+        h('div', { class: 'pw-game-card' },
+          h('p', { class: 'pw-prompt' }, '🔓 בוחרים מילה מנוקדת מימין ומחברים אותה למילה שלה בלי ניקוד משמאל:'),
+          h('div', { class: 'pw-match-cols', dir: 'rtl' },
+            h('div', { class: 'pw-match-col' },
+              h('div', { class: 'small muted center' }, 'עם ניקוד'),
+              board.right.map((item) => {
+                const isDone = matched.has(item.wordId);
+                const isSel = pickedRight === item.wordId;
+                return h('button', {
+                  type: 'button',
+                  class: `pw-opt pw-opt-word${isDone ? ' ok' : ''}${isSel ? ' selected' : ''}`,
+                  disabled: isDone,
+                  onclick: () => { pickedRight = item.wordId; wrongFlash = false; speakHebrew(item.word); draw(); },
+                }, item.word);
+              })),
+            h('div', { class: 'pw-match-col' },
+              h('div', { class: 'small muted center' }, 'בלי ניקוד'),
+              board.left.map((item) => {
+                const isDone = item.wordId !== null && matched.has(item.wordId);
+                return h('button', {
+                  type: 'button',
+                  class: `pw-opt pw-opt-word${isDone ? ' ok' : ''}${wrongFlash && !isDone ? ' shake' : ''}`,
+                  disabled: isDone || pickedRight === null,
+                  onclick: () => {
+                    if (!item.distractor && item.wordId === pickedRight) {
+                      matched.add(item.wordId);
+                      pickedRight = null;
+                      wrongFlash = false;
+                      if (matched.size >= totalPairs) {
+                        const results = board.right.map((r) => ({ word_id: r.wordId, correct: true, first_try: mistakes === 0 }));
+                        activeTimer = setTimeout(() => finishRound('unvocalized', results, {
+                          summaryText: `חיברת את כל ${totalPairs} המילים ממנוקד לבלי ניקוד!`,
+                        }), 450);
+                      }
+                    } else {
+                      mistakes++;
+                      wrongFlash = true;
+                    }
+                    draw();
+                  },
+                }, item.plain);
+              }))),
+          wrongFlash ? h('div', { class: 'pw-feedback try' }, 'לא בדיוק – הסתכלו טוב על האותיות של המילה שבחרתם!') : null));
+    }
+    draw();
+  }
+
+  // ----- GAME 8: Rapid Fluency Grid (לוח שטף מהיר + שבירת שיא!) -----
   function renderFluencyGrid() {
     const prevBestMs = practice?.stats?.best_grid_ms || null;
     let round = 1;
@@ -514,24 +844,17 @@ export function openPracticeStudio({
     function startClock() {
       clearTimers();
       startedAt = Date.now();
-      activeInterval = setInterval(() => {
-        clockEl.textContent = `⏱️ ${fmtSec(Date.now() - startedAt)}`;
-      }, 100);
+      activeInterval = setInterval(() => { clockEl.textContent = `⏱️ ${fmtSec(Date.now() - startedAt)}`; }, 100);
     }
 
     function advanceCell() {
       if (phase !== 'running') return;
-      if (cursor < grid.length - 1) {
-        cursor++;
-        draw();
-      } else {
+      if (cursor < grid.length - 1) { cursor++; draw(); }
+      else {
         clearTimers();
         const elapsed = Math.max(1000, Date.now() - startedAt);
-        if (round === 1) {
-          round1Ms = elapsed;
-          phase = 'between';
-          draw();
-        } else {
+        if (round === 1) { round1Ms = elapsed; phase = 'between'; draw(); }
+        else {
           round2Ms = elapsed;
           phase = 'done';
           const bestNow = Math.min(round1Ms, round2Ms);
@@ -551,7 +874,6 @@ export function openPracticeStudio({
 
     function draw() {
       const header = studioHeader('fluency_grid', round - 1, 2, round === 2 ? 30 : 0);
-
       if (phase === 'between') {
         const wpm1 = Math.round((grid.length * 60000) / round1Ms);
         root.replaceChildren(
@@ -584,9 +906,7 @@ export function openPracticeStudio({
             class: `pw-fcell${isCurrent ? ' current' : ''}${isDone ? ' done' : ''}${cell.isTransfer ? ' transfer' : ''}`,
             disabled: phase !== 'running' || i !== cursor,
             onclick: () => advanceCell(),
-          },
-          cell.word,
-          cell.isTransfer ? h('span', { class: 'pw-fcell-badge' }, 'חדשה') : null);
+          }, cell.word, cell.isTransfer ? h('span', { class: 'pw-fcell-badge' }, 'חדשה') : null);
         }));
 
       root.replaceChildren(
@@ -605,22 +925,138 @@ export function openPracticeStudio({
           gridEl,
           h('div', { class: 'row center-row pw-studio-foot' },
             phase === 'ready'
-              ? h('button', {
-                type: 'button', class: 'primary big',
-                onclick: () => { phase = 'running'; cursor = 0; startClock(); draw(); },
-              }, '▶️ התחלת השעון!')
-              : h('button', {
-                type: 'button', class: 'primary big',
-                onclick: () => advanceCell(),
-              }, cursor < grid.length - 1 ? '✅ קראתי – למילה הבאה ◀' : '🏁 סיום הלוח!'))));
+              ? h('button', { type: 'button', class: 'primary big', onclick: () => { phase = 'running'; cursor = 0; startClock(); draw(); } }, '▶️ התחלת השעון!')
+              : h('button', { type: 'button', class: 'primary big', onclick: () => advanceCell() }, cursor < grid.length - 1 ? '✅ קראתי – למילה הבאה ◀' : '🏁 סיום הלוח!'))));
     }
     draw();
+  }
+
+  // ----- GAME 9: Authentic Story Sentences (משפטים אמיתיים מתוך הטקסט בלבד – השלמה + סידור משפט!) -----
+  function renderSentences() {
+    const exercises = buildRealSentenceExercises(shuffle(activeWords), { difficulty: currentDifficulty });
+    if (!exercises.length) { launch('builder'); return; }
+    let idx = 0;
+    let livePoints = 0;
+    const results = [];
+
+    function runStep() {
+      const ex = exercises[idx];
+      let firstTry = true;
+      let solved = false;
+      const triedWrong = new Set();
+      const chosen = []; // for 'scramble'
+      let feedback = null;
+
+      function draw() {
+        const header = studioHeader('sentences', idx, exercises.length, livePoints);
+
+        if (ex.kind === 'scramble') {
+          const tray = h('div', { class: `pw-tray pw-sent-tray${feedback && !feedback.ok ? ' shake' : ''}${solved ? ' ok' : ''}`, dir: 'rtl' },
+            ex.tokens.map((_, slotIdx) => {
+              const tile = chosen[slotIdx];
+              if (!tile) return h('span', { class: 'pw-slot empty' }, slotIdx + 1);
+              return h('button', {
+                type: 'button', class: `pw-slot filled pw-sent-slot${tile.isTarget ? ' target' : ''}`, disabled: solved,
+                onclick: () => { chosen.splice(slotIdx, 1); feedback = null; draw(); },
+              }, tile.text);
+            }));
+
+          const pool = h('div', { class: 'pw-tile-pool', dir: 'rtl' },
+            ex.scrambled.map((tile) => {
+              const used = chosen.some((c) => c.id === tile.id);
+              return h('button', {
+                type: 'button',
+                class: `pw-tile pw-sent-tile${tile.isTarget ? ' target' : ''}${used ? ' used' : ''}`,
+                disabled: used || solved,
+                onclick: () => {
+                  chosen.push(tile);
+                  feedback = null;
+                  if (chosen.length === ex.tokens.length) {
+                    const built = chosen.map((c) => c.text).join(' ');
+                    if (built === ex.sentence) {
+                      solved = true;
+                      livePoints += 25;
+                      results.push({ word_id: ex.wordId, correct: true, first_try: firstTry });
+                      feedback = { ok: true, msg: `📖 מצוין! "${ex.sentence}" (+${isChallenge() ? 50 : 25} נק׳)` };
+                      speakHebrew(ex.sentence);
+                    } else {
+                      firstTry = false;
+                      feedback = { ok: false, msg: `כמעט! המילה הראשונה במשפט היא "${ex.tokens[0]}". לחצו על מילה כדי להחזיר.` };
+                    }
+                  }
+                  draw();
+                },
+              }, tile.text);
+            }));
+
+          root.replaceChildren(
+            header,
+            h('div', { class: 'pw-game-card' },
+              h('div', { class: 'pw-clue-pill' }, '📖 משפט מתוך הטקסט שקראת'),
+              h('p', { class: 'pw-prompt' }, 'סדרו את המילים למשפט הנכון וקראו אותו בקול:'),
+              canSpeakHebrew() && !isChallenge() ? h('button', { type: 'button', class: 'pw-speak-btn', onclick: () => speakHebrew(ex.sentence) }, '🔊 לשמוע את המשפט') : null,
+              tray,
+              pool,
+              feedback ? h('div', { class: `pw-feedback ${feedback.ok ? 'ok' : 'try'}` }, feedback.msg) : null,
+              h('div', { class: 'row spread pw-studio-foot' },
+                solved ? h('span') : (chosen.length ? h('button', { type: 'button', class: 'link', onclick: () => { chosen.length = 0; feedback = null; draw(); } }, '↺ ניקוי') : h('span')),
+                solved ? h('button', {
+                  type: 'button', class: 'primary big',
+                  onclick: () => {
+                    if (idx < exercises.length - 1) { idx++; runStep(); }
+                    else finishRound('sentences', results);
+                  },
+                }, idx < exercises.length - 1 ? 'למשפט הבא ←' : 'סיום ואיסוף נקודות ⭐') : null)));
+          return;
+        }
+
+        // kind === 'cloze': Real story sentence with blank for the target word.
+        root.replaceChildren(
+          header,
+          h('div', { class: 'pw-game-card' },
+            h('div', { class: 'pw-clue-pill' }, '📖 משפט מתוך הטקסט שקראת'),
+            h('p', { class: 'pw-prompt' }, 'בחרו את המילה המדויקת שמשלימה את המשפט:'),
+            h('div', { class: 'pw-cloze-box', dir: 'rtl' }, solved ? ex.sentence : ex.clozeSentence),
+            h('div', { class: 'pw-options pw-options-2', dir: 'rtl' }, ex.options.map((opt) => {
+              const isCorrect = opt === ex.answer;
+              const isWrong = triedWrong.has(opt);
+              const cls = ['pw-opt pw-opt-word', solved && isCorrect ? 'ok' : '', isWrong ? 'wrong' : ''].filter(Boolean).join(' ');
+              return h('button', {
+                type: 'button', class: cls, disabled: solved || isWrong,
+                onclick: () => {
+                  if (isCorrect) {
+                    solved = true;
+                    livePoints += 25;
+                    results.push({ word_id: ex.wordId, correct: true, first_try: firstTry });
+                    speakHebrew(ex.sentence);
+                  } else {
+                    firstTry = false;
+                    triedWrong.add(opt);
+                  }
+                  draw();
+                },
+              }, opt);
+            })),
+            triedWrong.size && !solved ? h('div', { class: 'pw-feedback try' }, 'שימו לב לניקוד ולמשמעות המשפט!') : null,
+            solved ? h('div', { class: 'pw-feedback ok' }, `📖 בול! "${ex.sentence}" (+${isChallenge() ? 50 : 25} נק׳)`) : null,
+            solved ? h('div', { class: 'row center-row pw-studio-foot' },
+              h('button', {
+                type: 'button', class: 'primary big',
+                onclick: () => {
+                  if (idx < exercises.length - 1) { idx++; runStep(); }
+                  else finishRound('sentences', results);
+                },
+              }, idx < exercises.length - 1 ? 'למשפט הבא ←' : 'סיום ואיסוף נקודות ⭐')) : null));
+      }
+      draw();
+    }
+    runStep();
   }
 
   launch(initialGame, initialWordId);
 }
 
-// ---------- Teacher Flow: Select 3–5 Words from a Reading Check (or Manually) ----------
+// ---------- Teacher Flow: Select 3–5 Words from a Reading Check (keeps exact real sentence from text!) ----------
 
 const REASON_LABELS = { word: 'שגיאת מילה', vowel: 'שגיאת תנועה/אות', phrase: 'צירוף' };
 
@@ -634,7 +1070,7 @@ export async function openWordPickerModal({
 
   let currentReading = initialReading || markedReadings[0] || null;
   let candidates = [];
-  const selected = new Map(); // plain -> { word, focus_cluster, teacher_tip, reasons }
+  const selected = new Map(); // plain -> { word, focus_cluster, teacher_tip, context_sentence, reasons }
   let replaceActive = existingWords.some((w) => w.status === 'active');
   const errBox = h('p', { class: 'error', hidden: true, role: 'alert' });
 
@@ -660,7 +1096,8 @@ export async function openWordPickerModal({
       if (!selected.size) {
         for (const c of candidates.slice(0, 5)) {
           selected.set(c.plain, {
-            word: c.word, focus_cluster: c.focusCluster, teacher_tip: '', reasons: c.reasons,
+            word: c.word, focus_cluster: c.focusCluster, teacher_tip: '',
+            context_sentence: c.contextSentence || '', reasons: c.reasons,
           });
         }
       }
@@ -677,7 +1114,7 @@ export async function openWordPickerModal({
       errBox.hidden = false;
       return false;
     }
-    selected.set(info.plain, { word: info.word, focus_cluster: null, teacher_tip: '', reasons: [] });
+    selected.set(info.plain, { word: info.word, focus_cluster: null, teacher_tip: '', context_sentence: '', reasons: [] });
     errBox.hidden = true;
     render();
     return true;
@@ -718,7 +1155,10 @@ export async function openWordPickerModal({
           onclick: () => {
             if (isOn) selected.delete(c.plain);
             else if (selected.size < 10) {
-              selected.set(c.plain, { word: c.word, focus_cluster: c.focusCluster, teacher_tip: '', reasons: c.reasons });
+              selected.set(c.plain, {
+                word: c.word, focus_cluster: c.focusCluster, teacher_tip: '',
+                context_sentence: c.contextSentence || '', reasons: c.reasons,
+              });
             }
             errBox.hidden = true;
             render();
@@ -747,9 +1187,10 @@ export async function openWordPickerModal({
               h('span', { class: 'small muted' }, info.syllables.join(' · '))),
             h('button', { type: 'button', class: 'link danger', onclick: () => { selected.delete(plain); render(); } }, 'הסרה')),
           h('input', {
-            class: 'pw-tip-input', maxLength: 240, value: item.teacher_tip,
-            placeholder: '📝 טיפ קצר לתלמיד/ה (לא חובה)',
-            oninput: (e) => { item.teacher_tip = e.target.value; },
+            class: 'pw-sentence-input', dir: 'rtl', maxLength: 260, value: item.context_sentence,
+            placeholder: '📖 משפט אמיתי מהטקסט (לא חובה – מפעיל את משחק "משפטים מהסיפור")',
+            'aria-label': 'משפט מהטקסט',
+            oninput: (e) => { item.context_sentence = e.target.value; },
           }));
       })) : null;
 
@@ -770,6 +1211,7 @@ export async function openWordPickerModal({
               word: w.word,
               focus_cluster: w.focus_cluster,
               teacher_tip: w.teacher_tip || null,
+              context_sentence: w.context_sentence || null,
             })),
           };
           const res = await api('POST', `/api/students/${student.id}/practice-words`, payload);
@@ -786,7 +1228,7 @@ export async function openWordPickerModal({
 
     container.replaceChildren(
       h('h2', {}, `✨ בחירת מילים לאימון – ${student.first_name}`),
-      h('p', { class: 'muted small' }, 'המילים יוצגו בכרטיס התלמיד/ה עם בנאי מילים, קריאת בזק ולוח שטף מהיר.'),
+      h('p', { class: 'muted small' }, 'המילים יוצגו בכרטיס התלמיד/ה עם מגוון משחקי דיוק, זיכרון, שטף מהיר ומשפטים מתוך הסיפור.'),
       readingSelect,
       candidatesBox,
       h('div', { class: 'row pw-manual-row' }, manualInput, addManualBtn),

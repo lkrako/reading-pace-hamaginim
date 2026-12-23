@@ -166,7 +166,7 @@ export const SCHEMA_FOR_TESTS = [
   `CREATE TABLE IF NOT EXISTS practice_sessions (
     id            INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     student_id    INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
-    game_type     TEXT NOT NULL CHECK (game_type IN ('cards','builder','patterns','flash','pyramid','fluency_grid')),
+    game_type     TEXT NOT NULL CHECK (game_type IN ('cards','builder','patterns','flash','pyramid','fluency_grid','missing_vowel','impostor','memory','word_hunter','unvocalized','sentences')),
     difficulty    TEXT NOT NULL DEFAULT 'normal' CHECK (difficulty IN ('normal','challenge')),
     duration_ms   INTEGER,
     points        INTEGER NOT NULL CHECK (points >= 0 AND points <= 500),
@@ -179,7 +179,7 @@ export const SCHEMA_FOR_TESTS = [
   `ALTER TABLE practice_sessions ADD COLUMN IF NOT EXISTS difficulty TEXT NOT NULL DEFAULT 'normal'`,
   `ALTER TABLE practice_sessions ADD COLUMN IF NOT EXISTS duration_ms INTEGER`,
   `ALTER TABLE practice_sessions DROP CONSTRAINT IF EXISTS practice_sessions_game_type_check`,
-  `ALTER TABLE practice_sessions ADD CONSTRAINT practice_sessions_game_type_check CHECK (game_type IN ('cards','builder','patterns','flash','pyramid','fluency_grid'))`,
+  `ALTER TABLE practice_sessions ADD CONSTRAINT practice_sessions_game_type_check CHECK (game_type IN ('cards','builder','patterns','flash','pyramid','fluency_grid','missing_vowel','impostor','memory','word_hunter','unvocalized','sentences'))`,
   `CREATE INDEX IF NOT EXISTS practice_sessions_student_idx ON practice_sessions (student_id, id DESC)`,
 
   `CREATE TABLE IF NOT EXISTS migrations (name TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())`,

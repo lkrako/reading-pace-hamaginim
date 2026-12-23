@@ -183,7 +183,10 @@ function validateAttention(b) {
 }
 const ATTENTION_COLS = ['category', 'reason', 'priority', 'action', 'assignee', 'review_on', 'status', 'outcome'];
 
-const PRACTICE_GAMES = new Set(['cards', 'builder', 'patterns', 'flash', 'pyramid', 'fluency_grid']);
+const PRACTICE_GAMES = new Set([
+  'cards', 'builder', 'patterns', 'flash', 'pyramid', 'fluency_grid',
+  'missing_vowel', 'impostor', 'memory', 'word_hunter', 'unvocalized', 'sentences',
+]);
 const PRACTICE_DIFFICULTIES = new Set(['normal', 'challenge']);
 const PRACTICE_STATUSES = new Set(['active', 'mastered', 'archived']);
 const israelToday = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jerusalem' }).format(new Date());
@@ -370,15 +373,17 @@ export function createApp(dbOrPromise, {
       correctCount++;
       if (gameType === 'cards') basePoints += 5;
       else if (gameType === 'builder') basePoints += 15 + (e.first_try ? 5 : 0);
-      else if (gameType === 'patterns') basePoints += 20;
-      else if (gameType === 'flash') basePoints += 20;
-      else if (gameType === 'pyramid') basePoints += 25;
+      else if (gameType === 'missing_vowel') basePoints += 20 + (e.first_try ? 5 : 0);
+      else if (gameType === 'patterns' || gameType === 'flash' || gameType === 'impostor' || gameType === 'word_hunter' || gameType === 'unvocalized') basePoints += 20;
+      else if (gameType === 'pyramid' || gameType === 'sentences') basePoints += 25;
+      else if (gameType === 'memory') basePoints += 15;
     }
     if (gameType === 'fluency_grid' && correctCount > 0) basePoints = 30;
 
     let bonus = 0;
     if (gameType === 'fluency_grid' && (beatRecord || body?.improved_round)) bonus += 15;
-    else if (gameType !== 'cards' && gameType !== 'fluency_grid' && correctCount >= 3 && correctCount === entries.length) bonus += 15;
+    else if (gameType === 'memory' && body?.efficient) bonus += 15;
+    else if (gameType !== 'cards' && gameType !== 'fluency_grid' && gameType !== 'memory' && correctCount >= 3 && correctCount === entries.length) bonus += 15;
 
     const multiplier = difficulty === 'challenge' && gameType !== 'cards' ? 2 : 1;
     const points = Math.min(500, (basePoints + bonus) * multiplier);

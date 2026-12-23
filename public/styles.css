@@ -583,17 +583,23 @@ body.family .topbar { position: static; }
 .pw-word-pill.is-mastered { border-color: #86efac; background: #f0fdf4; }
 .pw-word-pill-text { font-family: var(--pw-serif); font-size: 1.55rem; font-weight: 700; color: var(--pw-ink); line-height: 1.5; }
 
-/* 3-game launcher grid */
-.pw-games-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: .65rem; }
+/* Games launcher grid (responsive 2-3 columns for 7-9 games) */
+.pw-games-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: .6rem; }
 .pw-game-tile {
-  display: flex; align-items: flex-start; gap: .7rem; text-align: start;
-  padding: .85rem .9rem; border-radius: 18px; border: 2px solid var(--line); background: #fff;
+  display: flex; align-items: flex-start; gap: .65rem; text-align: start;
+  padding: .8rem .85rem; border-radius: 18px; border: 2px solid var(--line); background: #fff;
   transition: transform .12s, border-color .15s, box-shadow .15s;
 }
 .pw-game-tile:hover { transform: translateY(-2px); box-shadow: 0 8px 18px -12px rgba(120, 72, 0, .45); }
 .pw-game-builder { border-color: #99f6e4; background: #f0fdfa; }
+.pw-game-missing_vowel { border-color: #fde68a; background: #fffdf5; }
+.pw-game-impostor { border-color: #fecaca; background: #fef2f2; }
 .pw-game-flash { border-color: #fed7aa; background: #fff7ed; }
+.pw-game-word_hunter { border-color: #bae6fd; background: #f0f9ff; }
+.pw-game-memory { border-color: #e9d5ff; background: #faf5ff; }
+.pw-game-unvocalized { border-color: #c7d2fe; background: #eef2ff; }
 .pw-game-fluency_grid { border-color: #bfdbfe; background: #eff6ff; }
+.pw-game-sentences { border-color: #bbf7d0; background: #f0fdf4; }
 .pw-game-tile.challenge { box-shadow: inset 0 0 0 1px rgba(234, 88, 12, .22); }
 .pw-game-icon { font-size: 2rem; line-height: 1.1; flex: none; }
 .pw-game-body { display: flex; flex-direction: column; gap: .18rem; min-width: 0; }
@@ -681,6 +687,73 @@ body.family .topbar { position: static; }
 }
 .pw-grid-between { text-align: center; justify-items: center; padding: 1.4rem 1rem; }
 .pw-sentence-input { width: 100%; font-family: var(--pw-serif); font-size: 1.2rem; }
+
+/* Missing Vowel / Letter game */
+.pw-missing-word {
+  display: flex; align-items: center; justify-content: center; gap: .12em; flex-wrap: wrap;
+  font-family: var(--pw-serif); font-size: clamp(2.8rem, 8vw, 4rem); font-weight: 700;
+  line-height: 1.65; color: var(--pw-ink); padding: .5rem 0;
+}
+.pw-missing-slot {
+  display: inline-grid; place-items: center; min-width: 1.45em; padding: 0 .18em;
+  border-radius: 14px; border: 3px dashed var(--pw-gold); background: #fffbeb; color: var(--brand-dark);
+}
+.pw-missing-slot.ok { border-style: solid; border-color: #16a34a; background: #dcfce7; color: #166534; }
+.pw-cluster-opts { display: flex; flex-wrap: wrap; justify-content: center; gap: .65rem; }
+.pw-cluster-btn {
+  font-family: var(--pw-serif); font-size: 2.5rem; font-weight: 700; line-height: 1.5;
+  min-width: 4.5rem; padding: .25rem .9rem; border-radius: 18px;
+  background: #fff; border: 2px solid #cbd5e1; color: var(--pw-ink); box-shadow: 0 4px 0 #cbd5e1;
+}
+.pw-cluster-btn:hover:not(:disabled) { border-color: var(--pw-gold); transform: translateY(-2px); }
+.pw-cluster-btn.ok { background: #dcfce7; border-color: #16a34a; color: #166534; box-shadow: none; }
+.pw-cluster-btn.wrong { opacity: .35; background: #f1f5f9; box-shadow: none; }
+
+/* Impostor game */
+.pw-options-3 { grid-template-columns: repeat(3, 1fr); }
+.pw-opt.impostor-caught { background: #fee2e2; border-color: #dc2626; color: #991b1b; }
+.pw-opt.ok-soft { background: #f0fdf4; border-color: #bbf7d0; color: #166534; }
+
+/* Word Hunter game */
+.pw-hunter-target { text-align: center; display: grid; justify-items: center; gap: .2rem; }
+.pw-hunter-cell { cursor: pointer; }
+.pw-hunter-cell.found { background: #dcfce7; border-color: #16a34a; color: #166534; }
+.pw-hunter-cell.wrong-hit { background: #fee2e2; border-color: #dc2626; }
+
+/* Vocalized Memory Match */
+.pw-mem-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: .6rem; }
+.pw-mem-grid.wide { grid-template-columns: repeat(4, 1fr); }
+.pw-mem-card {
+  min-height: 5.2rem; padding: .5rem .4rem; border-radius: 18px;
+  border: 2px solid #d6cdbf; background: linear-gradient(135deg, #fef3c7, #fde68a);
+  color: var(--brand-dark); font-size: 1.8rem; font-weight: 800;
+  display: grid; place-items: center; text-align: center; transition: transform .15s, background .15s;
+}
+.pw-mem-card.open {
+  background: #fff; border-color: var(--pw-gold); color: var(--pw-ink);
+  font-family: var(--pw-serif); font-size: clamp(1.35rem, 4vw, 1.95rem); line-height: 1.5;
+}
+.pw-mem-card.open.syl { font-size: clamp(1.15rem, 3.3vw, 1.55rem); color: var(--pw-prefix); }
+.pw-mem-card.matched { background: #dcfce7; border-color: #16a34a; color: #166534; }
+
+/* Vocalized -> Unvocalized Matching */
+.pw-match-cols { display: grid; grid-template-columns: 1fr 1fr; gap: .8rem; }
+.pw-match-col { display: grid; gap: .5rem; align-content: start; }
+.pw-opt.selected { border-color: var(--pw-gold); background: #fef3c7; box-shadow: 0 0 0 3px rgba(217, 119, 6, .2); }
+
+/* Real Story Sentences (Cloze + Scramble) */
+.pw-cloze-box {
+  font-family: var(--pw-serif); font-size: clamp(1.55rem, 4.5vw, 2.15rem); font-weight: 700;
+  line-height: 1.8; text-align: center; padding: .9rem 1rem;
+  background: #fff; border: 2px dashed #cbd5e1; border-radius: 18px; color: var(--pw-ink);
+}
+.pw-sent-slot.target, .pw-sent-tile.target { border-color: #0f766e; background: #f0fdfa; }
+.pw-sent-slot, .pw-sent-tile { font-size: clamp(1.4rem, 4.2vw, 1.85rem); padding: .2rem .75rem; }
+
+@media (max-width: 600px) {
+  .pw-options-3 { grid-template-columns: repeat(2, 1fr); }
+  .pw-mem-grid.wide { grid-template-columns: repeat(3, 1fr); }
+}
 
 /* Studio modal 6-activity switcher bar & staff launcher */
 .pw-studio-nav {

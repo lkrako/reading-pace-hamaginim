@@ -1,9 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  cleanHebrewWord, extractMarkedWords, segmentSyllables, detectAffixes, analyzeWord,
+  cleanHebrewWord, extractMarkedWords, extractSentenceForWord, segmentSyllables, detectAffixes, analyzeWord,
   rankForPoints, buildWordPuzzles, buildPatternQuestions, generateLookalikes,
-  buildFluencyGrid, generateDistractorSyllables, PREFIX_RULES, SUFFIX_RULES, PHONICS_RULES, stripNikud,
+  buildFluencyGrid, generateDistractorSyllables, buildMissingClusterPuzzles,
+  buildImpostorPuzzles, buildMemoryDeck, buildWordHunterBoard,
+  buildUnvocalizedMatching, buildRealSentenceExercises,
+  PREFIX_RULES, SUFFIX_RULES, PHONICS_RULES, stripNikud,
 } from '../public/hebrew-words.js';
 
 const TEXT = 'יוֹם אֶחָד דִּבֵּר הַיֶּלֶד עִם כָּל־הַחֲבֵרִים שֶׁלּוֹ בַּגַּן,\nוְכֻלָּם צָחֲקוּ – מְאֹד!';
@@ -197,4 +200,60 @@ test('fluency grid builds 12 normal / 15 challenge cells with transfer words and
   for (let i = 1; i < challenge.length; i++) {
     assert.notEqual(challenge[i].word, challenge[i - 1].word);
   }
+});
+
+test('missing vowel, impostor, memory, word hunter, unvocalized, and real-text sentence games work accurately', () => {
+  const rng = () => 0.35;
+  const sentence = extractSentenceForWord(TEXT, 6);
+  const words = [
+    { id: 1, word: 'הַחֲבֵרִים', focus_cluster: 2, context_sentence: sentence },
+    { id: 2, word: 'מִשְׁפָּחָה', context_sentence: 'מִשְׁפָּחָה שְׂמֵחָה גָּרָה בַּכְּפָר.' },
+    { id: 3, word: 'שֻׁלְחָנוֹת' },
+  ];
+
+  // Missing Vowel prioritizes focus_cluster and reconstructs exact word
+  const mv = buildMissingClusterPuzzles(words, { difficulty: 'challenge', rng });
+  assert.equal(mv[0].fromTeacherMark, true);
+  assert.equal(mv[0].before + mv[0].answer + mv[0].after, 'הַחֲבֵרִים');
+  assert.equal(mv[0].options.length, 4);
+  assert.equal(new Set(mv[0].options).size, 4);
+  assert.ok(mv[0].options.includes(mv[0].answer));
+
+  // Impostor: 4 cards normal (1 impostor), 6 cards challenge (1 impostor)
+  const impN = buildImpostorPuzzles(words, { difficulty: 'normal', rng });
+  const impC = buildImpostorPuzzles(words, { difficulty: 'challenge', rng });
+  assert.equal(impN[0].cards.length, 4);
+  assert.equal(impN[0].cards.filter((c) => c.isImpostor).length, 1);
+  assert.notEqual(impN[0].impostor, impN[0].word);
+  assert.equal(impC[0].cards.length, 6);
+  assert.equal(impC[0].cards.filter((c) => c.isImpostor).length, 1);
+
+  // Memory: pairs of words (normal) and word <-> syllables (challenge)
+  const memN = buildMemoryDeck(words, { difficulty: 'normal', rng });
+  const memC = buildMemoryDeck(words, { difficulty: 'challenge', rng });
+  assert.equal(memN.length, 6);
+  assert.equal(memC.length, 6);
+  assert.ok(memC.some((c) => c.kind === 'syllables' && c.display.includes('·')));
+
+  // Word Hunter: 12 cells with exact targetCount copies
+  const hunter = buildWordHunterBoard(words[0], words.map((w) => w.word), { difficulty: 'normal', rng });
+  assert.equal(hunter.cells.length, 12);
+  assert.equal(hunter.cells.filter((c) => c.isTarget).length, 4);
+  assert.ok(hunter.cells.filter((c) => !c.isTarget).every((c) => c.text !== hunter.word));
+
+  // Vocalized -> Unvocalized matching: 1 extra distractor in challenge mode
+  const unvN = buildUnvocalizedMatching(words, { difficulty: 'normal', rng });
+  const unvC = buildUnvocalizedMatching(words, { difficulty: 'challenge', rng });
+  assert.equal(unvN.right.length, 3);
+  assert.equal(unvN.left.length, 3);
+  assert.equal(unvC.left.length, 4);
+  assert.equal(unvC.left.filter((x) => x.distractor).length, 1);
+
+  // Real-Text Sentences: NEVER invents sentences for word #3 (which has no context_sentence)
+  const sents = buildRealSentenceExercises(words, { difficulty: 'normal', rng });
+  assert.equal(sents.length, 2);
+  assert.equal(sents[0].kind, 'cloze');
+  assert.ok(sents[0].clozeSentence.includes('________'));
+  assert.equal(sents[1].kind, 'scramble');
+  assert.equal(sents[1].tokens.join(' '), 'מִשְׁפָּחָה שְׂמֵחָה גָּרָה בַּכְּפָר.');
 });
