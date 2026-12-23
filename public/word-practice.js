@@ -28,6 +28,10 @@ function h(tag, props = {}, ...children) {
   return el;
 }
 
+function mount(el, ...children) {
+  el.replaceChildren(...children.flat(Infinity).filter((c) => c !== null && c !== undefined && c !== false));
+}
+
 const g = (st, m, f, both = `${m}/${f}`) => (st?.gender === 'f' ? f : st?.gender === 'm' ? m : both);
 const fmtSec = (ms) => `${(ms / 1000).toFixed(1)} שנ׳`;
 
@@ -163,7 +167,7 @@ export function practiceStationCard({ student, practice, onStart }) {
       h('div', { class: 'pw-deck', dir: 'rtl' }, masteredWords.map((w) => h('span', { class: 'pw-word-pill is-mastered static' },
         h('span', { class: 'pw-word-pill-text' }, w.word), starsBar(3))))) : null;
 
-    section.replaceChildren(
+    mount(section,
       h('div', { class: 'row spread' },
         h('h2', {}, `✨ מילים לאימון של ${student.first_name}`),
         activeWords.length ? h('span', { class: 'pill' }, `${activeWords.length} מילים לאימון`) : null),
@@ -1297,7 +1301,7 @@ export async function openWordPickerModal({
       },
     }, `שליחת ${count} מילים לכרטיס של ${student.first_name} ✨`);
 
-    container.replaceChildren(
+    mount(container,
       h('h2', {}, `✨ בחירת מילים לאימון – ${student.first_name}`),
       h('p', { class: 'muted small' }, 'המילים יוצגו בכרטיס התלמיד/ה עם מגוון משחקי דיוק, זיכרון, שטף מהיר ומשפטים מתוך הסיפור.'),
       readingSelect,
