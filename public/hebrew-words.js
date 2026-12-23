@@ -37,8 +37,38 @@ export function cleanHebrewWord(raw) {
 }
 
 /**
+ * Extracts the containing vocalized sentence around a given word index in a library text.
+ * Keeps long sentences focused (up to ~8 words around the target) so pyramids stay crisp and readable.
+ */
+export function extractSentenceForWord(textContent, wordIndex) {
+  const tokens = tokenizeText(textContent || '');
+  const pos = tokens.findIndex((t) => t.word && t.index === wordIndex);
+  if (pos === -1) return '';
+
+  const isBoundary = (t) => t.newline || /[.!?؟…]\s*$/.test(t.text);
+  let start = pos;
+  while (start > 0 && !isBoundary(tokens[start - 1])) start--;
+  let end = pos;
+  while (end < tokens.length - 1 && !isBoundary(tokens[end])) end++;
+
+  // Collect word positions inside [start..end]
+  const wordPositions = [];
+  for (let i = start; i <= end; i++) {
+    if (tokens[i].word) wordPositions.push(i);
+  }
+  const targetRank = wordPositions.indexOf(pos);
+  if (wordPositions.length > 8 && targetRank !== -1) {
+    const winStartRank = Math.max(0, Math.min(targetRank - 2, wordPositions.length - 7));
+    const winEndRank = Math.min(wordPositions.length - 1, winStartRank + 6);
+    start = wordPositions[winStartRank];
+    end = wordPositions[winEndRank];
+  }
+  return tokens.slice(start, end + 1).map((t) => t.text).join('').replace(/\s+/g, ' ').trim();
+}
+
+/**
  * Extracts deduplicated challenging words from a library text + teacher's reading_marks.
- * Returns [{ word, plain, reasons: ('word'|'phrase'|'vowel')[], focusCluster: number|null, count, firstIndex }]
+ * Returns [{ word, plain, reasons: ('word'|'phrase'|'vowel')[], focusCluster: number|null, count, firstIndex, contextSentence }]
  */
 export function extractMarkedWords(textContent, readingMarks) {
   let state = { end: null, marks: [] };
@@ -81,6 +111,7 @@ export function extractMarkedWords(textContent, readingMarks) {
     } else {
       collected.set(plain, {
         word, plain, reasons: [reason], focusCluster: adjustedCluster, count: 1, firstIndex: wordIndex,
+        contextSentence: extractSentenceForWord(textContent, wordIndex),
       });
     }
   };
@@ -724,9 +755,12 @@ export function shuffle(list, rng = Math.random) {
 
 /**
  * Generates visually/morphologically close look-alike vocalized distractors for Rapid Flash Recognition.
- * Teaches careful reading of affixes & vowels rather than guessing from word shape!
+ * In 'challenge' mode, prioritizes razor-thin nikud / dagesh / shin-sin minimal pairs!
  */
-export function generateLookalikes(word, pool = [], rng = Math.random) {
+export function generateLookalikes(word, pool = [], optsOrRng = Math.random) {
+  const opts = typeof optsOrRng === 'function' ? { rng: optsOrRng } : (optsOrRng || {});
+  const rng = opts.rng || Math.random;
+  const challenge = opts.difficulty === 'challenge';
   const info = analyzeWord(word);
   const seen = new Set([info.word]);
   const candidates = [];
@@ -735,28 +769,158 @@ export function generateLookalikes(word, pool = [], rng = Math.random) {
     if (c && !seen.has(c) && HEBREW_LETTER.test(c)) { seen.add(c); candidates.push(c); }
   };
 
-  // 1. Morphological near-neighbors (swap prefix or suffix!).
-  if (info.prefix) push(info.base + (info.suffix?.text || ''));
-  if (info.suffix) push((info.prefix?.text || '') + info.base);
-  if (info.suffix?.id === 'suf_im') push((info.prefix?.text || '') + info.base + 'וֹת');
-  else if (info.suffix?.id === 'suf_ot') push((info.prefix?.text || '') + info.base + 'ִים');
-  else if (info.suffix?.id === 'suf_ut') push((info.prefix?.text || '') + info.base + 'וֹת');
-  else if (!info.prefix) push('הַ' + info.word);
-  if (!info.prefix || info.prefix.id !== 'pre_ve') push('וְ' + (info.prefix ? info.base + (info.suffix?.text || '') : info.word));
+  const addMinimalNikud = () => {
+    if (info.word.includes('וֹ')) push(info.word.replace('וֹ', 'וּ'));
+    if (info.word.includes('וּ')) push(info.word.replace('וּ', 'וֹ'));
+    if (info.word.includes('\u05C1')) push(info.word.replace('\u05C1', '\u05C2'));
+    if (info.word.includes('\u05C2')) push(info.word.replace('\u05C2', '\u05C1'));
+    if (info.word.includes('\u05BC')) push(info.word.replace('\u05BC', ''));
+    if (info.word.includes('\u05B7')) push(info.word.replace('\u05B7', '\u05B4'));
+    else if (info.word.includes('\u05B4')) push(info.word.replace('\u05B4', '\u05B7'));
+    if (info.word.includes('\u05B8')) push(info.word.replace('\u05B8', '\u05B5'));
+    else if (info.word.includes('\u05B5')) push(info.word.replace('\u05B5', '\u05B8'));
+    if (info.word.includes('\u05B6')) push(info.word.replace('\u05B6', '\u05B8'));
+  };
 
-  // 2. Vowel/nikud minimal pair (swap holam/shuruq, shin/sin, or patah/hiriq).
-  if (info.word.includes('וֹ')) push(info.word.replace('וֹ', 'וּ'));
-  if (info.word.includes('וּ')) push(info.word.replace('וּ', 'וֹ'));
-  if (info.word.includes('\u05C1')) push(info.word.replace('\u05C1', '\u05C2'));
-  if (info.word.includes('\u05C2')) push(info.word.replace('\u05C2', '\u05C1'));
-  if (info.word.includes('\u05B7')) push(info.word.replace('\u05B7', '\u05B4'));
-  else if (info.word.includes('\u05B4')) push(info.word.replace('\u05B4', '\u05B7'));
+  const addMorphNeighbors = () => {
+    if (info.suffix?.id === 'suf_im') push((info.prefix?.text || '') + info.base + 'וֹת');
+    else if (info.suffix?.id === 'suf_ot') {
+      push((info.prefix?.text || '') + info.base + 'וּת');
+      push((info.prefix?.text || '') + info.base + 'ִים');
+    } else if (info.suffix?.id === 'suf_ut') push((info.prefix?.text || '') + info.base + 'וֹת');
+    if (info.prefix) push(info.base + (info.suffix?.text || ''));
+    if (info.suffix) push((info.prefix?.text || '') + info.base);
+    if (!info.prefix) push('הַ' + info.word);
+    if (!info.prefix || info.prefix.id !== 'pre_ve') push('וְ' + (info.prefix ? info.base + (info.suffix?.text || '') : info.word));
+  };
 
-  // 3. Other words from the student's practice pool or related words.
+  if (challenge) { addMinimalNikud(); addMorphNeighbors(); }
+  else { addMorphNeighbors(); addMinimalNikud(); }
+
   for (const w of [...pool, ...info.relatedWords, 'מִשְׁפָּחָה', 'חֲבֵרִים', 'סְפָרִים', 'תַּלְמִיד']) push(w);
 
   return shuffle([info.word, ...candidates.slice(0, 3)], rng);
 }
+
+/**
+ * Active morphology transformation tasks: child applies the learned affix rule to a NEW base word!
+ */
+const APPLY_TASKS_BY_RULE = {
+  pre_ha: {
+    prompt: (w) => `במילה "${w}" התחילית הַ־ מציינת דבר מסוים. איך מוסיפים ה׳ הידיעה למילה "סֵפֶר"?`,
+    answer: 'הַסֵּפֶר',
+    distractors: ['וְסֵפֶר', 'בְּסֵפֶר', 'סְפָרִים'],
+    explain: 'בדיוק! מוסיפים הַ־ בהתחלה: סֵפֶר → הַסֵּפֶר.',
+  },
+  pre_ve_ha: {
+    prompt: (w) => `במילה "${w}" יש שתי תחיליות יחד: וְ + הַ. איך מחברים "וגם הַכֶּלֶב" למילה אחת?`,
+    answer: 'וְהַכֶּלֶב',
+    distractors: ['הַכֶּלֶב', 'וְכֶלֶב', 'בַּכֶּלֶב'],
+    explain: 'מעולה! וְ (חיבור) + הַ (הידיעה) + כֶּלֶב = וְהַכֶּלֶב.',
+  },
+  pre_ve: {
+    prompt: (w) => `במילה "${w}" ו׳ החיבור מחברת מילה נוספת. איך מחברים "וגם יֶלֶד" במילה אחת?`,
+    answer: 'וְיֶלֶד',
+    distractors: ['הַיֶּלֶד', 'לְיֶלֶד', 'בְּיֶלֶד'],
+    explain: 'נכון! ו׳ החיבור בראש המילה: וְיֶלֶד.',
+  },
+  pre_be: {
+    prompt: (w) => `במילה "${w}" התחילית בַּ־ היא קיצור של "בתוך ה...". איך אומרים "בתוך הַכִּתָּה" במילה אחת?`,
+    answer: 'בַּכִּתָּה',
+    distractors: ['לַכִּתָּה', 'מֵהַכִּתָּה', 'כַּכִּתָּה'],
+    explain: 'בול! בְּ + הַכִּתָּה = בַּכִּתָּה.',
+  },
+  pre_le: {
+    prompt: (w) => `במילה "${w}" התחילית לְ/לַ־ מראה כיוון או פעולה. איך אומרים "אֶל הַגַּן" במילה אחת?`,
+    answer: 'לַגַּן',
+    distractors: ['בַּגַּן', 'מֵהַגַּן', 'כַּגַּן'],
+    explain: 'נכון מאוד! לְ + הַגַּן = לַגַּן.',
+  },
+  pre_mi: {
+    prompt: (w) => `במילה "${w}" התחילית מִ־/מְ־ פותחת את המילה. איך אומרים "מִן הַבַּיִת" במילה אחת?`,
+    answer: 'מֵהַבַּיִת',
+    distractors: ['בַּבַּיִת', 'לַבַּיִת', 'וְהַבַּיִת'],
+    explain: 'מצוין! מִן + הַבַּיִת = מֵהַבַּיִת.',
+  },
+  pre_she: {
+    prompt: (w) => `במילה "${w}" התחילית שֶׁ־ פירושה "אֲשֶׁר". איך מחברים "אֲשֶׁר קָרָא" למילה אחת?`,
+    answer: 'שֶׁקָּרָא',
+    distractors: ['וְקָרָא', 'לִקְרוֹא', 'בְּקָרָא'],
+    explain: 'בדיוק! שֶׁ + קָרָא = שֶׁקָּרָא.',
+  },
+  pre_ke: {
+    prompt: (w) => `במילה "${w}" התחילית כַּ־ פירושה "כְּמוֹ ה...". איך אומרים "כְּמוֹ הַשֶּׁמֶשׁ" במילה אחת?`,
+    answer: 'כַּשֶּׁמֶשׁ',
+    distractors: ['בַּשֶּׁמֶשׁ', 'לַשֶּׁמֶשׁ', 'הַשֶּׁמֶשׁ'],
+    explain: 'נכון! כְּ + הַשֶּׁמֶשׁ = כַּשֶּׁמֶשׁ.',
+  },
+  pre_hit: {
+    prompt: (w) => `במילה "${w}" התחילית הִתְ־ פותחת פועל. איזו מילה חדשה נבנתה עם אותה תחילית משורש ל-ב-ש?`,
+    answer: 'הִתְלַבֵּשׁ',
+    distractors: ['לָבַשׁ', 'לְבוּשׁ', 'מַלְבִּישׁ'],
+    explain: 'מעולה! הִתְ + ל-ב-ש = הִתְלַבֵּשׁ.',
+  },
+  suf_im: {
+    prompt: (w) => `במילה "${w}" הסיומת ־ִים הופכת יחיד לרבים. איך נהפוך את המילה "כּוֹכָב" לרבים לפי אותו כלל?`,
+    answer: 'כּוֹכָבִים',
+    distractors: ['כּוֹכָבוֹת', 'כּוֹכָבוּת', 'הַכּוֹכָב'],
+    explain: 'אלופים! מוסיפים ־ִים בסוף: כּוֹכָב → כּוֹכָבִים.',
+  },
+  suf_ot: {
+    prompt: (w) => `במילה "${w}" הסיומת ־וֹת מציינת רבות. איך נהפוך את "תְּמוּנָה" לרבות לפי אותו כלל?`,
+    answer: 'תְּמוּנוֹת',
+    distractors: ['תְּמוּנִים', 'תְּמוּנוּת', 'הַתְּמוּנָה'],
+    explain: 'בדיוק! מחליפים ל־וֹת: תְּמוּנָה → תְּמוּנוֹת.',
+  },
+  suf_ut: {
+    prompt: (w) => `במילה "${w}" הסיומת ־וּת יוצרת שם מופשט. איזו מילה נוצרת מהמילה "זָהִיר" עם סיומת ־וּת?`,
+    answer: 'זְהִירוּת',
+    distractors: ['זְהִירוֹת', 'זְהִירִים', 'הַזָּהִיר'],
+    explain: 'חד! נקודה באמצע הו׳ = אוּ: זְהִירוּת.',
+  },
+  suf_ayim: {
+    prompt: (w) => `במילה "${w}" הסיומת ־ַיִם מציינת זוג. איך אומרים זוג של "עַיִן" לפי אותו כלל?`,
+    answer: 'עֵינַיִם',
+    distractors: ['עֵינִים', 'עֵינוֹת', 'הָעַיִן'],
+    explain: 'נכון! עַיִן → עֵינַיִם (זוגי).',
+  },
+  suf_it: {
+    prompt: (w) => `במילה "${w}" הסיומת ־ִית יכולה לציין חפץ קטן. איך קוראים ל"כַּף" קטנה לפי אותו כלל?`,
+    answer: 'כַּפִּית',
+    distractors: ['כַּפּוֹת', 'כַּפּוֹן', 'הַכַּף'],
+    explain: 'בדיוק! כַּף → כַּפִּית.',
+  },
+  suf_on: {
+    prompt: (w) => `במילה "${w}" הסיומת ־וֹן מציינת הקטנה או אוסף. איך קוראים ל"סֵפֶר" קטן לפי אותו כלל?`,
+    answer: 'סִפְרוֹן',
+    distractors: ['סְפָרִים', 'סִפְרִיָּה', 'הַסֵּפֶר'],
+    explain: 'מעולה! סֵפֶר → סִפְרוֹן.',
+  },
+  suf_ti: {
+    prompt: (w) => `במילה "${w}" הסיומת ־תִּי אומרת "אני בעבר". איך אומרים "אני" בעבר לפועל "לָמַד"?`,
+    answer: 'לָמַדְתִּי',
+    distractors: ['לָמַדְנוּ', 'לָמְדוּ', 'לוֹמֵד'],
+    explain: 'נכון! מוסיפים ־תִּי בסוף: לָמַד → לָמַדְתִּי.',
+  },
+  suf_nu: {
+    prompt: (w) => `במילה "${w}" הסיומת ־נוּ אומרת "אנחנו". איך אומרים "אנחנו" בעבר לפועל "קָרָא"?`,
+    answer: 'קָרָאנוּ',
+    distractors: ['קָרָאתִי', 'קָרְאוּ', 'קוֹרֵא'],
+    explain: 'בדיוק! קָרָא → קָרָאנוּ.',
+  },
+  suf_ah: {
+    prompt: (w) => `במילה "${w}" הסיומת ־ָה מסמנת נקבה. איך נהפוך את "יֶלֶד" לנקבה לפי אותו כלל?`,
+    answer: 'יַלְדָּה',
+    distractors: ['יְלָדִים', 'יַלְדוֹן', 'הַיֶּלֶד'],
+    explain: 'מצוין! סיומת קמץ + ה׳: יַלְדָּה.',
+  },
+  suf_u: {
+    prompt: (w) => `במילה "${w}" הסיומת ־וּ אומרת "הם בעבר". איך אומרים "הם" בעבר לפועל "הָלַךְ"?`,
+    answer: 'הָלְכוּ',
+    distractors: ['הָלַכְתִּי', 'הָלַכְנוּ', 'הוֹלֵךְ'],
+    explain: 'נכון! שורוק בסוף פועל: הָלְכוּ.',
+  },
+};
 
 const DISTRACTOR_WORDS_BY_RULE = {
   pre_ha: ['יֶלֶד', 'שֶׁמֶשׁ', 'סֵפֶר', 'בְּגַן'],
@@ -785,9 +949,13 @@ const DISTRACTOR_WORDS_BY_RULE = {
 
 /**
  * Generates Pattern & Affix Detective questions for a list of practice words.
- * Focuses on rule mastery AND transfer to new words with the same affix/pattern.
+ * Prioritizes active application (יישום הכלל על מילה חדשה) and transfer over passive recognition.
  */
-export function buildPatternQuestions(words, rng = Math.random) {
+export function buildPatternQuestions(words, optsOrRng = Math.random) {
+  const opts = typeof optsOrRng === 'function' ? { rng: optsOrRng } : (optsOrRng || {});
+  const rng = opts.rng || Math.random;
+  const challenge = opts.difficulty === 'challenge';
+
   return words.map((entry, idx) => {
     const info = analyzeWord(entry.word, {
       customSyllables: entry.syllables,
@@ -795,10 +963,25 @@ export function buildPatternQuestions(words, rng = Math.random) {
       teacherTip: entry.teacher_tip,
     });
     const rule = info.primaryRule;
+    const applyTask = APPLY_TASKS_BY_RULE[rule.id];
 
-    // Alternate between "transfer to a new word with the same rule" and "identify the affix/syllable structure".
+    // Active application challenge: transform a NEW base word using the exact affix rule!
+    if (applyTask && (challenge || idx % 2 === 0)) {
+      return {
+        wordId: entry.id,
+        word: info.word,
+        kind: 'apply',
+        prompt: applyTask.prompt(info.word),
+        hint: rule.rule,
+        answer: applyTask.answer,
+        options: shuffle([applyTask.answer, ...applyTask.distractors], rng),
+        explain: applyTask.explain,
+      };
+    }
+
+    // Transfer to a new vocalized word sharing the same rule.
     const canTransfer = rule.id !== 'ph_syllables' && info.relatedWords.length > 0;
-    if (canTransfer && idx % 2 === 0) {
+    if (canTransfer) {
       const answer = info.relatedWords[0];
       const distractors = (DISTRACTOR_WORDS_BY_RULE[rule.id] || ['בַּיִת', 'שֶׁמֶשׁ', 'גִּנָּה'])
         .filter((w) => stripNikud(w) !== info.plain && stripNikud(w) !== stripNikud(answer))
@@ -812,24 +995,6 @@ export function buildPatternQuestions(words, rng = Math.random) {
         answer,
         options: shuffle([answer, ...distractors], rng),
         explain: `נכון! גם ב"${answer}" פועל הכלל ${rule.label} – ${rule.meaning}.`,
-      };
-    }
-
-    // Affix meaning question when the word has a prefix or suffix.
-    if (info.prefix || info.suffix) {
-      const target = info.suffix || info.prefix;
-      const allRules = [...PREFIX_RULES, ...SUFFIX_RULES].filter((r) => r.id !== target.id);
-      const wrongMeanings = shuffle(allRules, rng).slice(0, 3).map((r) => r.meaning);
-      return {
-        wordId: entry.id,
-        word: info.word,
-        kind: 'meaning',
-        highlight: target.short,
-        prompt: `במילה "${info.word}" יש מוספית "${target.short}". מה המוספית הזו מוסיפה למילה?`,
-        hint: target.rule,
-        answer: target.meaning,
-        options: shuffle([target.meaning, ...wrongMeanings], rng),
-        explain: `מצוין! המוספית "${target.short}" – ${target.meaning} (כמו: ${target.examples.slice(0, 2).join(', ')}).`,
       };
     }
 
@@ -851,10 +1016,43 @@ export function buildPatternQuestions(words, rng = Math.random) {
 }
 
 /**
- * Generates Word Builder puzzles: syllables/morphemes to assemble in RTL order.
- * If a word has only 1 syllable, splits it into letter clusters so the puzzle is still playable.
+ * Generates phonologically similar distractor syllables for Word Builder so kids cannot solve by elimination.
  */
-export function buildWordPuzzles(words, rng = Math.random) {
+export function generateDistractorSyllables(pieces, count = 1, rng = Math.random) {
+  const real = new Set(pieces);
+  const candidates = [];
+  const push = (t) => {
+    const c = String(t || '').trim();
+    if (c && !real.has(c) && !candidates.includes(c)) candidates.push(c);
+  };
+
+  for (const p of pieces) {
+    if (p.includes('וֹ')) push(p.replace('וֹ', 'וּ'));
+    if (p.includes('וּ')) push(p.replace('וּ', 'וֹ'));
+    if (p.endsWith('ִים')) push(p.slice(0, -3) + 'וֹת');
+    if (p.endsWith('וֹת')) { push(p.slice(0, -2) + 'וּת'); push(p.slice(0, -2) + 'ִים'); }
+    if (p.includes('\u05C1')) push(p.replace('\u05C1', '\u05C2'));
+    if (p.includes('\u05C2')) push(p.replace('\u05C2', '\u05C1'));
+    if (p.includes('\u05B7')) push(p.replace('\u05B7', '\u05B4'));
+    else if (p.includes('\u05B4')) push(p.replace('\u05B4', '\u05B7'));
+    if (p.includes('\u05B8')) push(p.replace('\u05B8', '\u05B5'));
+    else if (p.includes('\u05B5')) push(p.replace('\u05B5', '\u05B8'));
+    if (p.startsWith('הַ')) push('לַ' + p.slice(2));
+    if (p.startsWith('בַּ')) push('לַ' + p.slice(3));
+    if (p.startsWith('לִ')) push('מִ' + p.slice(2));
+  }
+  for (const fb of ['וֹת', 'ִים', 'הַ', 'בְּ', 'לָ', 'נוּ', 'תִּי']) push(fb);
+  return shuffle(candidates, rng).slice(0, count);
+}
+
+/**
+ * Generates Word Builder puzzles with distractor syllables (1 in normal, 2 in challenge).
+ */
+export function buildWordPuzzles(words, optsOrRng = Math.random) {
+  const opts = typeof optsOrRng === 'function' ? { rng: optsOrRng } : (optsOrRng || {});
+  const rng = opts.rng || Math.random;
+  const distractorCount = opts.difficulty === 'challenge' ? 2 : 1;
+
   return words.map((entry) => {
     const info = analyzeWord(entry.word, {
       customSyllables: entry.syllables,
@@ -864,20 +1062,153 @@ export function buildWordPuzzles(words, rng = Math.random) {
     const pieces = info.syllables.length >= 2
       ? info.syllables
       : info.clusters.map((c) => c.text);
-    const tiles = pieces.map((text, idx) => ({ id: idx, text }));
-    // Ensure scrambled order differs from target order when possible.
+    const distractors = generateDistractorSyllables(pieces, distractorCount, rng);
+    const tiles = [
+      ...pieces.map((text, idx) => ({ id: idx, text, distractor: false })),
+      ...distractors.map((text, idx) => ({ id: pieces.length + idx, text, distractor: true })),
+    ];
     let scrambled = shuffle(tiles, rng);
-    if (tiles.length > 1 && scrambled.every((t, i) => t.id === i)) {
-      scrambled = [...tiles.slice(1), tiles[0]];
+    if (tiles.length > 1 && scrambled.slice(0, pieces.length).every((t, i) => t.id === i)) {
+      scrambled = [...scrambled.slice(1), scrambled[0]];
     }
     return {
       wordId: entry.id,
       word: info.word,
       pieces,
+      distractors,
       scrambled,
       rule: info.primaryRule,
       parts: info.parts,
       teacherTip: info.teacherTip,
     };
   });
+}
+
+// ---------- Pyramid Sentences (משפטי פירמידה – קריאה מצטברת בהקשר) ----------
+
+function fallbackSentenceFor(info) {
+  const w = info.word;
+  if (info.prefix?.id === 'pre_be') return `הַיְּלָדִים שִׂחֲקוּ יַחַד ${w} עַד הָעֶרֶב.`;
+  if (info.prefix?.id === 'pre_le') return `כֻּלָּנוּ רוֹצִים מְאֹד ${w} יַחַד הַיּוֹם.`;
+  if (info.prefix?.id === 'pre_ha' || info.prefix?.id === 'pre_ve_ha') return `הַיּוֹם פָּגַשְׁנוּ אֶת ${w} בְּבֵית הַסֵּפֶר.`;
+  if (info.suffix?.id === 'suf_im') return `כָּל ${w} עָזְרוּ זֶה לָזֶה בְּשִׂמְחָה.`;
+  if (info.suffix?.id === 'suf_ot') return `בַּכִּתָּה שֶׁלָּנוּ יֵשׁ הַרְבֵּה ${w} מְעַנְיְנוֹת.`;
+  if (info.suffix?.id === 'suf_ti') return `אֶתְמוֹל ${w} עִם הַמִּשְׁפָּחָה שֶׁלִּי בַּבַּיִת.`;
+  if (info.suffix?.id === 'suf_u') return `הַיְּלָדִים בַּגַּן ${w} בְּקוֹל רָם וְשָׂמֵחַ.`;
+  return `בַּסִּפּוּר שֶׁקָּרָאנוּ הַיּוֹם הוֹפִיעָה הַמִּלָּה ${w} בְּרֶגַע מְיֻחָד.`;
+}
+
+/**
+ * Builds a progressive Pyramid Sentence (4–6 lines) centered on the target word,
+ * plus an active context-cloze verification question at the end of the pyramid.
+ */
+export function buildPyramidExercise(entry, { pool = [], difficulty = 'normal', rng = Math.random } = {}) {
+  const info = analyzeWord(entry.word, {
+    customSyllables: entry.syllables,
+    focusCluster: entry.focus_cluster,
+    teacherTip: entry.teacher_tip,
+  });
+  const rawSentence = String(entry.context_sentence || '').trim() || fallbackSentenceFor(info);
+  const wordTokens = tokenizeText(rawSentence).filter((t) => t.word).map((t) => t.text);
+
+  // Locate target word in the sentence (ignoring nikud/punctuation).
+  let targetPos = wordTokens.findIndex((t) => stripNikud(cleanHebrewWord(t)) === info.plain);
+  const words = [...wordTokens];
+  if (targetPos === -1) {
+    words.unshift(info.word);
+    targetPos = 0;
+  }
+
+  // Expand outward from the target word: start with just the target word, then grow smoothly to the full sentence.
+  let left = targetPos;
+  let right = targetPos;
+  const spans = [[left, right]];
+  while (left > 0 || right < words.length - 1) {
+    if (right < words.length - 1) right++;
+    else if (left > 0) left--;
+    spans.push([left, right]);
+  }
+
+  // Keep pyramid crisp: 4 to 6 steps (always starting at single target word and ending at full sentence).
+  let chosenSpans = spans;
+  if (spans.length > 6) {
+    const midCount = 4;
+    const step = (spans.length - 1) / (midCount + 1);
+    chosenSpans = [spans[0]];
+    for (let k = 1; k <= midCount; k++) chosenSpans.push(spans[Math.round(k * step)]);
+    chosenSpans.push(spans.at(-1));
+  }
+
+  const lines = chosenSpans.map(([l, r]) => ({
+    tokens: words.slice(l, r + 1).map((text, idx) => ({
+      text,
+      isTarget: l + idx === targetPos,
+    })),
+    text: words.slice(l, r + 1).join(' '),
+  }));
+
+  // Context cloze check: replace target word in full sentence with "____" and offer 4 vocalized look-alikes.
+  const clozeSentence = words.map((t, i) => (i === targetPos ? '________' : t)).join(' ');
+  const options = generateLookalikes(info.word, pool, { difficulty, rng });
+
+  return {
+    wordId: entry.id,
+    word: info.word,
+    sentence: words.join(' '),
+    fromText: !!String(entry.context_sentence || '').trim(),
+    rule: info.primaryRule,
+    lines,
+    cloze: {
+      sentence: clozeSentence,
+      answer: info.word,
+      options,
+    },
+  };
+}
+
+// ---------- Rapid Fluency Grid (לוח קריאה חוזרת מהירה / שיום מהיר) ----------
+
+/**
+ * Builds a 12-cell (normal) or 15-cell (challenge) rapid-reading word grid.
+ * Repeats active practice words without placing identical words consecutively;
+ * in 'challenge' mode mixes in sister pattern words so speed generalizes to new words!
+ */
+export function buildFluencyGrid(words, { difficulty = 'normal', rng = Math.random } = {}) {
+  const challenge = difficulty === 'challenge';
+  const totalCells = challenge ? 15 : 12;
+  const baseItems = words.map((w) => ({ wordId: w.id, word: cleanHebrewWord(w.word), isTransfer: false }));
+
+  const transferItems = [];
+  if (challenge) {
+    const existingPlains = new Set(baseItems.map((b) => stripNikud(b.word)));
+    for (const w of words) {
+      const info = analyzeWord(w.word);
+      for (const ex of info.relatedWords) {
+        const p = stripNikud(ex);
+        if (!existingPlains.has(p) && transferItems.length < 3) {
+          existingPlains.add(p);
+          transferItems.push({ wordId: w.id, word: ex, isTransfer: true });
+        }
+      }
+    }
+  }
+
+  const bag = [];
+  const source = [...baseItems, ...transferItems];
+  while (bag.length < totalCells) {
+    for (const item of shuffle(source, rng)) {
+      if (bag.length >= totalCells) break;
+      bag.push({ ...item });
+    }
+  }
+
+  // Avoid adjacent identical words so the child must actually switch decoding each cell.
+  const grid = shuffle(bag, rng);
+  for (let i = 1; i < grid.length; i++) {
+    if (grid[i].word === grid[i - 1].word) {
+      const swapIdx = grid.findIndex((x, j) => j > i && x.word !== grid[i - 1].word);
+      if (swapIdx !== -1) [grid[i], grid[swapIdx]] = [grid[swapIdx], grid[i]];
+    }
+  }
+  return grid.map((item, idx) => ({ ...item, cellIndex: idx }));
 }

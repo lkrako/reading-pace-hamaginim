@@ -167,3 +167,61 @@ test('teacher can mark mastered, replace active deck, and delete words; archived
   const del = await call('DELETE', `/api/practice-words/${activeWords[0].id}`, { cookie: teacher });
   assert.equal(del.status, 200);
 });
+
+test('pyramid sentences, challenge mode x2 multiplier, and fluency grid personal-best records work end-to-end', async () => {
+  const sent = await call('POST', `/api/students/${kidB}/practice-words`, {
+    cookie: teacher,
+    body: {
+      words: [
+        { word: 'הַחֲבֵרִים', context_sentence: 'כָּל הַחֲבֵרִים שֶׁלּוֹ בַּגַּן צָחֲקוּ.' },
+        { word: 'שֻׁלְחָנוֹת', context_sentence: 'בַּכִּתָּה יֵשׁ הַרְבֵּה שֻׁלְחָנוֹת.' },
+        { word: 'לִקְרוֹא', context_sentence: 'דָּנִיֵּאל אוֹהֵב לִקְרוֹא בַּעֶרֶב.' },
+      ],
+    },
+  });
+  assert.equal(sent.status, 200);
+  const ids = sent.data.practice.words.map((w) => w.id);
+  assert.equal(sent.data.practice.words.find((w) => w.word === 'הַחֲבֵרִים').context_sentence, 'כָּל הַחֲבֵרִים שֶׁלּוֹ בַּגַּן צָחֲקוּ.');
+
+  // Pyramid in Challenge mode: (3 * 25 + 15 perfect bonus) * 2 = 180 points!
+  const pyr = await call('POST', `/api/family/${tokenB}/practice`, {
+    body: {
+      game_type: 'pyramid',
+      difficulty: 'challenge',
+      duration_ms: 24000,
+      results: ids.map((id) => ({ word_id: id, correct: true })),
+    },
+  });
+  assert.equal(pyr.status, 200);
+  assert.equal(pyr.data.points_earned, 180);
+  assert.equal(pyr.data.multiplier, 2);
+  assert.equal(pyr.data.practice.stats.best_pyramid_ms, 24000);
+
+  // Fluency Grid round 1: 19s baseline -> 30 pts.
+  const grid1 = await call('POST', `/api/family/${tokenB}/practice`, {
+    body: {
+      game_type: 'fluency_grid',
+      difficulty: 'normal',
+      duration_ms: 19000,
+      results: ids.map((id) => ({ word_id: id, correct: true })),
+    },
+  });
+  assert.equal(grid1.status, 200);
+  assert.equal(grid1.data.points_earned, 30);
+  assert.equal(grid1.data.beat_record, false);
+  assert.equal(grid1.data.practice.stats.best_grid_ms, 19000);
+
+  // Fluency Grid round 2 faster (15s) in challenge mode: (30 + 15 record bonus) * 2 = 90 pts!
+  const grid2 = await call('POST', `/api/family/${tokenB}/practice`, {
+    body: {
+      game_type: 'fluency_grid',
+      difficulty: 'challenge',
+      duration_ms: 15000,
+      results: ids.map((id) => ({ word_id: id, correct: true })),
+    },
+  });
+  assert.equal(grid2.status, 200);
+  assert.equal(grid2.data.beat_record, true);
+  assert.equal(grid2.data.points_earned, 90);
+  assert.equal(grid2.data.practice.stats.best_grid_ms, 15000);
+});

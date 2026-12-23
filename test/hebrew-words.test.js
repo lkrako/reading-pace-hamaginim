@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  cleanHebrewWord, extractMarkedWords, segmentSyllables, detectAffixes, analyzeWord,
+  cleanHebrewWord, extractMarkedWords, extractSentenceForWord, segmentSyllables, detectAffixes, analyzeWord,
   rankForPoints, buildWordPuzzles, buildPatternQuestions, generateLookalikes,
+  buildPyramidExercise, buildFluencyGrid, generateDistractorSyllables,
 } from '../public/hebrew-words.js';
 
 const TEXT = 'יוֹם אֶחָד דִּבֵּר הַיֶּלֶד עִם כָּל־הַחֲבֵרִים שֶׁלּוֹ בַּגַּן,\nוְכֻלָּם צָחֲקוּ – מְאֹד!';
@@ -87,7 +88,7 @@ test('rankForPoints advances smoothly across ranks and respects student gender',
   assert.equal(rTop.next, null);
 });
 
-test('game generators produce valid puzzles, pattern transfer questions, and 4 distinct lookalikes', () => {
+test('game generators produce hardened puzzles with distractors, active affix tasks, and 4 distinct lookalikes', () => {
   const rng = () => 0.37;
   const words = [
     { id: 1, word: 'הַחֲבֵרִים' },
@@ -95,23 +96,71 @@ test('game generators produce valid puzzles, pattern transfer questions, and 4 d
     { id: 3, word: 'לִקְרוֹא' },
   ];
 
-  const puzzles = buildWordPuzzles(words, rng);
-  assert.equal(puzzles.length, 3);
-  for (const p of puzzles) {
+  const normalPuzzles = buildWordPuzzles(words, { difficulty: 'normal', rng });
+  const hardPuzzles = buildWordPuzzles(words, { difficulty: 'challenge', rng });
+  assert.equal(normalPuzzles.length, 3);
+  for (const p of normalPuzzles) {
     assert.equal(p.pieces.join(''), p.word);
-    assert.equal(p.scrambled.length, p.pieces.length);
+    assert.equal(p.distractors.length, 1);
+    assert.equal(p.scrambled.length, p.pieces.length + 1);
+    assert.ok(p.distractors.every((d) => !p.pieces.includes(d)));
   }
+  for (const p of hardPuzzles) {
+    assert.equal(p.distractors.length, 2);
+    assert.equal(p.scrambled.length, p.pieces.length + 2);
+  }
+  assert.equal(generateDistractorSyllables(['חֲ', 'בֵ', 'רִים'], 2, rng).length, 2);
 
-  const questions = buildPatternQuestions(words, rng);
+  const questions = buildPatternQuestions(words, { difficulty: 'challenge', rng });
   assert.equal(questions.length, 3);
-  assert.ok(questions.some((q) => q.kind === 'transfer'));
+  assert.ok(questions.some((q) => q.kind === 'apply'));
   for (const q of questions) {
     assert.ok(q.options.includes(q.answer));
     assert.equal(new Set(q.options).size, q.options.length);
   }
 
-  const lookalikes = generateLookalikes('הַחֲבֵרִים', words.map((w) => w.word), rng);
+  const lookalikes = generateLookalikes('הַחֲבֵרִים', words.map((w) => w.word), { difficulty: 'challenge', rng });
   assert.equal(lookalikes.length, 4);
   assert.ok(lookalikes.includes('הַחֲבֵרִים'));
   assert.equal(new Set(lookalikes).size, 4);
+});
+
+test('pyramid sentences extract from text, grow progressively around target word, and include cloze verification', () => {
+  const sentence = extractSentenceForWord(TEXT, 6);
+  assert.ok(sentence.includes('הַחֲבֵרִים'));
+  assert.ok(sentence.includes('בַּגַּן'));
+
+  const ex = buildPyramidExercise({ id: 1, word: 'הַחֲבֵרִים', context_sentence: sentence }, { rng: () => 0.4 });
+  assert.equal(ex.fromText, true);
+  assert.ok(ex.lines.length >= 3 && ex.lines.length <= 6);
+  assert.equal(ex.lines[0].tokens.length, 1);
+  assert.equal(ex.lines[0].tokens[0].isTarget, true);
+  assert.ok(ex.lines.every((line) => line.tokens.some((t) => t.isTarget)));
+  assert.ok(ex.lines.at(-1).tokens.length > ex.lines[0].tokens.length);
+  assert.ok(ex.cloze.sentence.includes('________'));
+  assert.ok(ex.cloze.options.includes('הַחֲבֵרִים'));
+  assert.equal(new Set(ex.cloze.options).size, 4);
+
+  // Fallback sentence when context_sentence is omitted.
+  const fallback = buildPyramidExercise({ id: 2, word: 'שֻׁלְחָנוֹת' }, { rng: () => 0.4 });
+  assert.equal(fallback.fromText, false);
+  assert.ok(fallback.lines.length >= 3);
+});
+
+test('fluency grid builds 12 normal / 15 challenge cells with transfer words and no consecutive duplicates', () => {
+  const words = [
+    { id: 1, word: 'הַחֲבֵרִים' },
+    { id: 2, word: 'שֻׁלְחָנוֹת' },
+    { id: 3, word: 'לִקְרוֹא' },
+  ];
+  const normal = buildFluencyGrid(words, { difficulty: 'normal', rng: () => 0.25 });
+  assert.equal(normal.length, 12);
+  assert.ok(normal.every((c) => !c.isTransfer));
+
+  const challenge = buildFluencyGrid(words, { difficulty: 'challenge', rng: () => 0.25 });
+  assert.equal(challenge.length, 15);
+  assert.ok(challenge.some((c) => c.isTransfer));
+  for (let i = 1; i < challenge.length; i++) {
+    assert.notEqual(challenge[i].word, challenge[i - 1].word);
+  }
 });

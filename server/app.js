@@ -183,7 +183,8 @@ function validateAttention(b) {
 }
 const ATTENTION_COLS = ['category', 'reason', 'priority', 'action', 'assignee', 'review_on', 'status', 'outcome'];
 
-const PRACTICE_GAMES = new Set(['cards', 'builder', 'patterns', 'flash']);
+const PRACTICE_GAMES = new Set(['cards', 'builder', 'patterns', 'flash', 'pyramid', 'fluency_grid']);
+const PRACTICE_DIFFICULTIES = new Set(['normal', 'challenge']);
 const PRACTICE_STATUSES = new Set(['active', 'mastered', 'archived']);
 const israelToday = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jerusalem' }).format(new Date());
 
@@ -207,6 +208,7 @@ function validatePracticeWord(item) {
     focus_cluster: int(item?.focus_cluster, { min: 0, max: 60, name: 'מיקום אות' }),
     syllables: validateSyllables(item?.syllables),
     teacher_tip: str(item?.teacher_tip, 240),
+    context_sentence: str(item?.context_sentence, 260),
   };
 }
 
@@ -285,6 +287,7 @@ export function createApp(dbOrPromise, {
         focus_cluster: w.focus_cluster,
         syllables: parseSyllables(w.syllables),
         teacher_tip: w.teacher_tip,
+        context_sentence: w.context_sentence,
         status: w.status,
         mastery: w.mastery,
         practice_count: w.practice_count,
@@ -300,7 +303,9 @@ export function createApp(dbOrPromise, {
     const agg = await db.one(
       `SELECT COALESCE(SUM(points), 0)::int AS points,
               COUNT(*)::int AS sessions,
-              MAX(played_on) AS last_played_on
+              MAX(played_on) AS last_played_on,
+              MIN(CASE WHEN game_type = 'fluency_grid' THEN duration_ms END)::int AS best_grid_ms,
+              MIN(CASE WHEN game_type = 'pyramid' THEN duration_ms END)::int AS best_pyramid_ms
        FROM practice_sessions WHERE student_id = $1`,
       [studentId],
     );
@@ -312,6 +317,8 @@ export function createApp(dbOrPromise, {
         points: agg?.points ?? 0,
         sessions: agg?.sessions ?? 0,
         last_played_on: agg?.last_played_on ?? null,
+        best_grid_ms: agg?.best_grid_ms ?? null,
+        best_pyramid_ms: agg?.best_pyramid_ms ?? null,
         active_count: activeCount,
         mastered_count: masteredCount,
       },
@@ -321,6 +328,8 @@ export function createApp(dbOrPromise, {
   async function recordPractice(db, studentId, body) {
     const gameType = str(body?.game_type, 20);
     if (!gameType || !PRACTICE_GAMES.has(gameType)) throw new HttpError(400, 'סוג משחק לא תקין');
+    const difficulty = PRACTICE_DIFFICULTIES.has(body?.difficulty) ? body.difficulty : 'normal';
+    const durationMs = int(body?.duration_ms, { min: 1000, max: 600_000, name: 'משך זמן' });
     const playedOn = body?.played_on && isDate(String(body.played_on)) ? String(body.played_on) : israelToday();
     if (!Array.isArray(body?.results) || !body.results.length || body.results.length > 20) {
       throw new HttpError(400, 'חסרות תוצאות תרגול');
@@ -342,18 +351,37 @@ export function createApp(dbOrPromise, {
     const entries = [...dedup.values()];
     if (!entries.length) throw new HttpError(400, 'חסרות תוצאות תרגול');
 
-    let points = 0;
+    // Check previous personal best time for timed fluency games (server-side truth).
+    let prevBestMs = null;
+    let beatRecord = false;
+    if (durationMs !== null && (gameType === 'fluency_grid' || gameType === 'pyramid')) {
+      const bestRow = await db.one(
+        `SELECT MIN(duration_ms)::int AS best FROM practice_sessions WHERE student_id = $1 AND game_type = $2 AND duration_ms IS NOT NULL`,
+        [studentId, gameType],
+      );
+      prevBestMs = bestRow?.best ?? null;
+      if (prevBestMs !== null && durationMs < prevBestMs) beatRecord = true;
+    }
+
+    let basePoints = 0;
     let correctCount = 0;
     for (const e of entries) {
       if (!e.correct) continue;
       correctCount++;
-      if (gameType === 'cards') points += 5;
-      else if (gameType === 'builder') points += 15 + (e.first_try ? 5 : 0);
-      else if (gameType === 'patterns') points += 20;
-      else if (gameType === 'flash') points += 20;
+      if (gameType === 'cards') basePoints += 5;
+      else if (gameType === 'builder') basePoints += 15 + (e.first_try ? 5 : 0);
+      else if (gameType === 'patterns') basePoints += 20;
+      else if (gameType === 'flash') basePoints += 20;
+      else if (gameType === 'pyramid') basePoints += 25;
     }
-    const bonus = gameType !== 'cards' && correctCount >= 3 && correctCount === entries.length ? 15 : 0;
-    points = Math.min(500, points + bonus);
+    if (gameType === 'fluency_grid' && correctCount > 0) basePoints = 30;
+
+    let bonus = 0;
+    if (gameType === 'fluency_grid' && (beatRecord || body?.improved_round)) bonus += 15;
+    else if (gameType !== 'cards' && gameType !== 'fluency_grid' && correctCount >= 3 && correctCount === entries.length) bonus += 15;
+
+    const multiplier = difficulty === 'challenge' && gameType !== 'cards' ? 2 : 1;
+    const points = Math.min(500, (basePoints + bonus) * multiplier);
 
     for (const e of entries) {
       if (!e.correct) continue;
@@ -375,11 +403,11 @@ export function createApp(dbOrPromise, {
     }
 
     const session = await db.one(
-      `INSERT INTO practice_sessions (student_id, game_type, points, correct_count, total_count, word_ids, played_on)
-       VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
-      [studentId, gameType, points, correctCount, entries.length, JSON.stringify(entries.map((e) => e.word_id)), playedOn],
+      `INSERT INTO practice_sessions (student_id, game_type, difficulty, duration_ms, points, correct_count, total_count, word_ids, played_on)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *`,
+      [studentId, gameType, difficulty, durationMs, points, correctCount, entries.length, JSON.stringify(entries.map((e) => e.word_id)), playedOn],
     );
-    return { session, points_earned: points, bonus };
+    return { session, points_earned: points, bonus: bonus * multiplier, multiplier, difficulty, beat_record: beatRecord, prev_best_ms: prevBestMs };
   }
 
   async function cardFor(db, student, { forParent }) {
@@ -667,9 +695,9 @@ export function createApp(dbOrPromise, {
       if (existingSet.has(item.word)) continue;
       existingSet.add(item.word);
       const row = await db.one(
-        `INSERT INTO practice_words (student_id, reading_id, word, focus_cluster, syllables, teacher_tip, created_by)
-         VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
-        [student.id, readingId, item.word, item.focus_cluster, item.syllables, item.teacher_tip, user.id],
+        `INSERT INTO practice_words (student_id, reading_id, word, focus_cluster, syllables, teacher_tip, context_sentence, created_by)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
+        [student.id, readingId, item.word, item.focus_cluster, item.syllables, item.teacher_tip, item.context_sentence, user.id],
       );
       added.push(row);
     }
@@ -685,11 +713,12 @@ export function createApp(dbOrPromise, {
     const focusCluster = body.focus_cluster === undefined ? cur.focus_cluster : int(body.focus_cluster, { min: 0, max: 60, name: 'מיקום אות' });
     const syllables = body.syllables === undefined ? cur.syllables : validateSyllables(body.syllables);
     const teacherTip = body.teacher_tip === undefined ? cur.teacher_tip : str(body.teacher_tip, 240);
+    const contextSentence = body.context_sentence === undefined ? cur.context_sentence : str(body.context_sentence, 260);
     const mastery = status === 'mastered' ? 3 : cur.mastery;
     const row = await db.one(
-      `UPDATE practice_words SET word=$1, status=$2, focus_cluster=$3, syllables=$4, teacher_tip=$5, mastery=$6
-       WHERE id=$7 RETURNING *`,
-      [word, status, focusCluster, syllables, teacherTip, mastery, cur.id],
+      `UPDATE practice_words SET word=$1, status=$2, focus_cluster=$3, syllables=$4, teacher_tip=$5, context_sentence=$6, mastery=$7
+       WHERE id=$8 RETURNING *`,
+      [word, status, focusCluster, syllables, teacherTip, contextSentence, mastery, cur.id],
     );
     return { word: { ...row, syllables: parseSyllables(row.syllables) } };
   });

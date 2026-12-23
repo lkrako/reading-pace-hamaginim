@@ -152,6 +152,7 @@ export const SCHEMA_FOR_TESTS = [
     focus_cluster     INTEGER,
     syllables         TEXT,
     teacher_tip       TEXT,
+    context_sentence  TEXT,
     status            TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','mastered','archived')),
     mastery           INTEGER NOT NULL DEFAULT 0 CHECK (mastery >= 0 AND mastery <= 3),
     practice_count    INTEGER NOT NULL DEFAULT 0,
@@ -159,12 +160,15 @@ export const SCHEMA_FOR_TESTS = [
     created_by        INTEGER REFERENCES users(id) ON DELETE SET NULL,
     created_at        TIMESTAMPTZ NOT NULL DEFAULT now()
   )`,
+  `ALTER TABLE practice_words ADD COLUMN IF NOT EXISTS context_sentence TEXT`,
   `CREATE INDEX IF NOT EXISTS practice_words_student_idx ON practice_words (student_id, status, id DESC)`,
 
   `CREATE TABLE IF NOT EXISTS practice_sessions (
     id            INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     student_id    INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
-    game_type     TEXT NOT NULL CHECK (game_type IN ('cards','builder','patterns','flash')),
+    game_type     TEXT NOT NULL CHECK (game_type IN ('cards','builder','patterns','flash','pyramid','fluency_grid')),
+    difficulty    TEXT NOT NULL DEFAULT 'normal' CHECK (difficulty IN ('normal','challenge')),
+    duration_ms   INTEGER,
     points        INTEGER NOT NULL CHECK (points >= 0 AND points <= 500),
     correct_count INTEGER NOT NULL DEFAULT 0,
     total_count   INTEGER NOT NULL DEFAULT 0,
@@ -172,6 +176,10 @@ export const SCHEMA_FOR_TESTS = [
     played_on     TEXT NOT NULL CHECK (played_on ~ '^\\d{4}-\\d{2}-\\d{2}$'),
     created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
   )`,
+  `ALTER TABLE practice_sessions ADD COLUMN IF NOT EXISTS difficulty TEXT NOT NULL DEFAULT 'normal'`,
+  `ALTER TABLE practice_sessions ADD COLUMN IF NOT EXISTS duration_ms INTEGER`,
+  `ALTER TABLE practice_sessions DROP CONSTRAINT IF EXISTS practice_sessions_game_type_check`,
+  `ALTER TABLE practice_sessions ADD CONSTRAINT practice_sessions_game_type_check CHECK (game_type IN ('cards','builder','patterns','flash','pyramid','fluency_grid'))`,
   `CREATE INDEX IF NOT EXISTS practice_sessions_student_idx ON practice_sessions (student_id, id DESC)`,
 
   `CREATE TABLE IF NOT EXISTS migrations (name TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())`,
