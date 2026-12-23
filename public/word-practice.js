@@ -5,7 +5,7 @@
 // 7. Vocalized -> Plain   8. Rapid Fluency Grid     9. Story Sentences (real text only)
 
 import {
-  analyzeWord, extractMarkedWords, rankForPoints, hasNikud,
+  analyzeWord, extractMarkedWords, rankForPoints, hasNikud, stripNikud,
   buildWordPuzzles, generateLookalikes, buildFluencyGrid,
   buildMissingClusterPuzzles, buildImpostorPuzzles, buildMemoryDeck,
   buildWordHunterBoard, buildUnvocalizedMatching, buildRealSentenceExercises,
@@ -1058,7 +1058,7 @@ export function openPracticeStudio({
 
 // ---------- Teacher Flow: Select 3–5 Words from a Reading Check (keeps exact real sentence from text!) ----------
 
-const REASON_LABELS = { word: 'שגיאת מילה', vowel: 'שגיאת תנועה/אות', phrase: 'צירוף' };
+const REASON_LABELS = { word: 'שגיאת מילה', vowel: 'שגיאת תנועה/אות', phrase: 'צירוף', text: '⭐ מילה קבועה מהטקסט' };
 
 export async function openWordPickerModal({
   student, readings = [], initialReading = null, initialText = null,
@@ -1068,8 +1068,15 @@ export async function openWordPickerModal({
   const textCache = new Map();
   if (initialText) textCache.set(initialText.id, initialText);
 
+  let libraryTexts = [];
+  api('GET', '/api/texts').then(({ texts }) => {
+    libraryTexts = (texts || []).filter((t) => t.active && t.practice_words?.length);
+    render();
+  }).catch(() => {});
+
   let currentReading = initialReading || markedReadings[0] || null;
   let candidates = [];
+  let textStdWords = [];
   const selected = new Map(); // plain -> { word, focus_cluster, teacher_tip, context_sentence, reasons }
   let replaceActive = existingWords.some((w) => w.status === 'active');
   const errBox = h('p', { class: 'error', hidden: true, role: 'alert' });
@@ -1080,7 +1087,8 @@ export async function openWordPickerModal({
   async function loadCandidatesFor(reading) {
     currentReading = reading;
     candidates = [];
-    if (!reading?.text_id || !reading?.reading_marks) { render(); return; }
+    textStdWords = [];
+    if (!reading?.text_id) { render(); return; }
     let text = textCache.get(reading.text_id);
     if (!text) {
       container.replaceChildren(h('h2', {}, `✨ בחירת מילים לאימון – ${student.first_name}`), h('p', { class: 'muted' }, 'טוען מילים מהבדיקה…'));
@@ -1092,13 +1100,28 @@ export async function openWordPickerModal({
       }
     }
     if (text) {
-      candidates = extractMarkedWords(text.content, reading.reading_marks);
+      candidates = reading.reading_marks ? extractMarkedWords(text.content, reading.reading_marks) : [];
+      textStdWords = (text.practice_words || []).map((w) => ({
+        word: cleanHebrewWord(typeof w === 'string' ? w : w.word),
+        plain: stripNikud(cleanHebrewWord(typeof w === 'string' ? w : w.word)),
+        contextSentence: typeof w === 'string' ? '' : (w.context_sentence || ''),
+      })).filter((w) => w.word);
+
       if (!selected.size) {
         for (const c of candidates.slice(0, 5)) {
           selected.set(c.plain, {
             word: c.word, focus_cluster: c.focusCluster, teacher_tip: '',
             context_sentence: c.contextSentence || '', reasons: c.reasons,
           });
+        }
+        for (const sw of textStdWords) {
+          if (selected.size >= 10) break;
+          if (!selected.has(sw.plain)) {
+            selected.set(sw.plain, {
+              word: sw.word, focus_cluster: null, teacher_tip: '',
+              context_sentence: sw.contextSentence, reasons: ['text'],
+            });
+          }
         }
       }
     }
@@ -1171,6 +1194,54 @@ export async function openWordPickerModal({
         ? h('p', { class: 'muted small' }, 'לא סומנו מילים שגויות בבדיקה הזו. אפשר להוסיף מילים לאימון באופן ידני למטה.')
         : h('p', { class: 'muted small' }, 'עוד אין בדיקה מטקסט ספרייה עם סימונים. אפשר להוסיף כאן מילים מנוקדות ידנית לאימון!'));
 
+    const stdWordsBox = textStdWords.length ? h('div', { class: 'pw-cand-box' },
+      h('div', { class: 'small muted' }, '⭐ מילות אימון קבועות של הטקסט – לוחצים כדי לבחור או לבטל:'),
+      h('div', { class: 'pw-cand-chips', dir: 'rtl' }, textStdWords.map((sw) => {
+        const isOn = selected.has(sw.plain);
+        return h('button', {
+          type: 'button',
+          class: `pw-cand-chip pw-cand-std${isOn ? ' on' : ''}`,
+          onclick: () => {
+            if (isOn) selected.delete(sw.plain);
+            else if (selected.size < 10) {
+              selected.set(sw.plain, {
+                word: sw.word, focus_cluster: null, teacher_tip: '',
+                context_sentence: sw.contextSentence, reasons: ['text'],
+              });
+            }
+            errBox.hidden = true;
+            render();
+          },
+        },
+        h('span', { class: 'pw-cand-word' }, sw.word),
+        h('span', { class: 'pw-cand-tag' }, '⭐ קבועה בטקסט'));
+      }))) : null;
+
+    const libraryPicker = libraryTexts.length ? (() => {
+      const sel = h('select', { 'aria-label': 'ייבוא מילות אימון מטקסט' },
+        h('option', { value: '' }, '⭐ הוספת מילות אימון קבועות מטקסט בספרייה…'),
+        libraryTexts.map((t) => h('option', { value: t.id }, `${t.title} (${t.practice_words.length} מילים)`)));
+      sel.addEventListener('change', () => {
+        const t = libraryTexts.find((x) => String(x.id) === sel.value);
+        if (!t) return;
+        for (const item of t.practice_words) {
+          if (selected.size >= 10) break;
+          const w = cleanHebrewWord(typeof item === 'string' ? item : item.word);
+          const p = stripNikud(w);
+          if (w && !selected.has(p)) {
+            selected.set(p, {
+              word: w, focus_cluster: null, teacher_tip: '',
+              context_sentence: typeof item === 'string' ? '' : (item.context_sentence || ''),
+              reasons: ['text'],
+            });
+          }
+        }
+        sel.value = '';
+        render();
+      });
+      return sel;
+    })() : null;
+
     const selectedList = count ? h('div', { class: 'pw-selected-list' },
       h('div', { class: 'row spread' },
         h('strong', {}, `נבחרו ${count} מילים לאימון`),
@@ -1231,6 +1302,8 @@ export async function openWordPickerModal({
       h('p', { class: 'muted small' }, 'המילים יוצגו בכרטיס התלמיד/ה עם מגוון משחקי דיוק, זיכרון, שטף מהיר ומשפטים מתוך הסיפור.'),
       readingSelect,
       candidatesBox,
+      stdWordsBox,
+      libraryPicker,
       h('div', { class: 'row pw-manual-row' }, manualInput, addManualBtn),
       selectedList,
       replaceToggle,

@@ -227,3 +227,60 @@ test('challenge mode x2 multiplier and fluency grid personal-best records work e
     assert.ok(r.data.points_earned > 0, `${gt} should award points`);
   }
 });
+
+test('standard practice words on a library text auto-assign on reading and sync to existing readers on edit', async () => {
+  const kidC = (await call('POST', '/api/students', { cookie: teacher, body: { first_name: 'יעל', last_name: 'שמש', gender: 'f' } })).data.id;
+  const tokenC = (await call('GET', `/api/students/${kidC}/parent-link`, { cookie: teacher })).data.token;
+
+  const content = 'מִשְׁפָּחָה שְׂמֵחָה טִיְּלָה בַּגַּן הַגָּדוֹל וּפָגְשָׁה חֲבֵרִים.';
+  const created = await call('POST', '/api/texts', {
+    cookie: teacher,
+    body: {
+      title: 'טיול בגן',
+      level: 'ב',
+      content,
+      practice_words: [
+        { word: 'מִשְׁפָּחָה', context_sentence: content },
+        { word: 'חֲבֵרִים', context_sentence: content },
+      ],
+    },
+  });
+  assert.equal(created.status, 200);
+  const stdTextId = created.data.id;
+
+  const fetched = await call('GET', `/api/texts/${stdTextId}`, { cookie: teacher });
+  assert.equal(fetched.data.text.practice_words.length, 2);
+
+  // Logging a reading of this text automatically populates the text's standard words onto the student's personal card!
+  const readRes = await call('POST', `/api/students/${kidC}/readings`, {
+    cookie: teacher,
+    body: { read_on: '2026-11-12', listener_type: 'homeroom', minutes: 5, text_id: stdTextId, timed_words: 7, timed_seconds: 60, errors: 0 },
+  });
+  assert.equal(readRes.status, 200);
+  assert.equal(readRes.data.reading.auto_practice_added, 2);
+
+  const famC1 = await call('GET', `/api/family/${tokenC}`);
+  assert.deepEqual(famC1.data.practice.words.map((w) => w.word).sort(), ['חֲבֵרִים', 'מִשְׁפָּחָה'].sort());
+  assert.equal(famC1.data.practice.words[0].context_sentence, content);
+
+  // Editing an already-read text can add more standard practice words (keeping content unchanged) and sync to readers!
+  const updText = await call('PUT', `/api/texts/${stdTextId}`, {
+    cookie: teacher,
+    body: {
+      title: 'טיול בגן',
+      level: 'ב',
+      content,
+      practice_words: [
+        { word: 'מִשְׁפָּחָה', context_sentence: content },
+        { word: 'חֲבֵרִים', context_sentence: content },
+        { word: 'טִיְּלָה', context_sentence: content },
+      ],
+      sync_to_readers: true,
+    },
+  });
+  assert.equal(updText.status, 200);
+  assert.equal(updText.data.synced_students, 1);
+
+  const famC2 = await call('GET', `/api/family/${tokenC}`);
+  assert.deepEqual(famC2.data.practice.words.map((w) => w.word).sort(), ['חֲבֵרִים', 'טִיְּלָה', 'מִשְׁפָּחָה'].sort());
+});

@@ -755,6 +755,23 @@ body.family .topbar { position: static; }
   .pw-mem-grid.wide { grid-template-columns: repeat(3, 1fr); }
 }
 
+/* Family hero quick-access practice CTA + Text standard practice words picker */
+.fam-hero-cta { margin-top: .85rem; display: flex; justify-content: center; }
+.pw-hero-btn { font-size: 1.08rem; padding: .7rem 1.45rem; }
+.pw-std-fieldset { gap: .65rem; background: #fffdf8; }
+.pw-text-picker { max-height: 30vh; font-size: 1.45rem; line-height: 2.3; }
+.pw-pickable { cursor: pointer; border-radius: 6px; padding: 0 .12em; }
+.pw-pickable:hover { background: #fef3c7; }
+.pw-picked { background: #fde68a; box-shadow: inset 0 -3px 0 #d97706; font-weight: 700; }
+.pw-std-selected { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
+.pw-std-chip {
+  font-family: var(--pw-serif); font-size: 1.25rem; font-weight: 700;
+  padding: .15rem .65rem; border-radius: 999px; background: #fef3c7;
+  border: 1.5px solid #f59e0b; color: #92400e;
+}
+.pw-std-chip.static { cursor: default; }
+.pw-cand-std { border-style: dashed; border-color: #f59e0b; }
+
 /* Studio modal 6-activity switcher bar & staff launcher */
 .pw-studio-nav {
   display: flex; flex-wrap: wrap; gap: .3rem; background: #f6f1e8; padding: .3rem; border-radius: 14px;

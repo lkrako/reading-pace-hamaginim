@@ -223,6 +223,33 @@ function parseSyllables(raw) {
   } catch { return null; }
 }
 
+function validateTextPracticeWords(raw) {
+  if (raw === undefined || raw === null || raw === '') return null;
+  let arr = raw;
+  if (typeof raw === 'string') {
+    try { arr = JSON.parse(raw); } catch { throw new HttpError(400, 'רשימת מילות האימון של הטקסט לא תקינה'); }
+  }
+  if (!Array.isArray(arr)) throw new HttpError(400, 'רשימת מילות האימון של הטקסט לא תקינה');
+  if (arr.length > 15) throw new HttpError(400, 'אפשר להגדיר עד 15 מילות אימון קבועות לטקסט');
+  const seen = new Set();
+  const out = [];
+  for (const item of arr) {
+    const validated = validatePracticeWord(typeof item === 'string' ? { word: item } : item);
+    if (seen.has(validated.word)) continue;
+    seen.add(validated.word);
+    out.push({ word: validated.word, context_sentence: validated.context_sentence });
+  }
+  return out.length ? JSON.stringify(out) : null;
+}
+
+function parseTextPracticeWords(raw) {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch { return []; }
+}
+
 // ---------- app ----------
 
 /**
@@ -436,6 +463,27 @@ export function createApp(dbOrPromise, {
     return { student: s, readings, stats: computeStats(readings, student), practice };
   }
 
+  async function insertPracticeWordsForStudent(db, { studentId, readingId = null, items = [], userId = null }) {
+    if (!items.length) return [];
+    const existingActive = await db.query(
+      `SELECT id, word FROM practice_words WHERE student_id = $1 AND status = 'active'`,
+      [studentId],
+    );
+    const existingSet = new Set(existingActive.map((w) => w.word));
+    const added = [];
+    for (const item of items) {
+      if (existingSet.has(item.word)) continue;
+      existingSet.add(item.word);
+      const row = await db.one(
+        `INSERT INTO practice_words (student_id, reading_id, word, focus_cluster, syllables, teacher_tip, context_sentence, created_by)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
+        [studentId, readingId, item.word, item.focus_cluster ?? null, item.syllables ?? null, item.teacher_tip ?? null, item.context_sentence ?? null, userId],
+      );
+      added.push(row);
+    }
+    return added;
+  }
+
   async function checkText(db, r) {
     if (r.text_id && !(await db.one('SELECT 1 FROM texts WHERE id = $1', [r.text_id]))) throw new HttpError(400, 'הטקסט לא נמצא');
   }
@@ -447,7 +495,18 @@ export function createApp(dbOrPromise, {
       INSERT INTO readings (student_id, source, created_by, ${READING_COLS.join(', ')})
       VALUES ($1, $2, $3, ${READING_COLS.map((_, i) => `$${i + 4}`).join(', ')}) RETURNING *`,
     [studentId, source, userId, ...READING_COLS.map((c) => r[c])]);
-    return withWcpm(row);
+    let autoPracticeAdded = 0;
+    if (source === 'staff' && r.text_id) {
+      const textRow = await db.one('SELECT practice_words FROM texts WHERE id = $1', [r.text_id]);
+      const stdWords = parseTextPracticeWords(textRow?.practice_words);
+      if (stdWords.length) {
+        const added = await insertPracticeWordsForStudent(db, {
+          studentId, readingId: row.id, items: stdWords, userId,
+        });
+        autoPracticeAdded = added.length;
+      }
+    }
+    return { ...withWcpm(row), auto_practice_added: autoPracticeAdded };
   }
 
   // ----- staff sign-in (Google) -----
@@ -690,22 +749,9 @@ export function createApp(dbOrPromise, {
     if (body.replace_active) {
       await db.query(`UPDATE practice_words SET status = 'archived' WHERE student_id = $1 AND status = 'active'`, [student.id]);
     }
-    const existingActive = await db.query(
-      `SELECT id, word FROM practice_words WHERE student_id = $1 AND status = 'active'`,
-      [student.id],
-    );
-    const existingSet = new Set(existingActive.map((w) => w.word));
-    const added = [];
-    for (const item of items) {
-      if (existingSet.has(item.word)) continue;
-      existingSet.add(item.word);
-      const row = await db.one(
-        `INSERT INTO practice_words (student_id, reading_id, word, focus_cluster, syllables, teacher_tip, context_sentence, created_by)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
-        [student.id, readingId, item.word, item.focus_cluster, item.syllables, item.teacher_tip, item.context_sentence, user.id],
-      );
-      added.push(row);
-    }
+    const added = await insertPracticeWordsForStudent(db, {
+      studentId: student.id, readingId, items, userId: user.id,
+    });
     return { added_count: added.length, practice: await practiceFor(db, student.id, { forParent: false }) };
   });
 
@@ -749,29 +795,36 @@ export function createApp(dbOrPromise, {
     const content = String(b.content ?? '').replace(/\r\n?/g, '\n').trim().slice(0, 30000);
     if (!title) throw new HttpError(400, 'יש לתת שם לטקסט');
     if (countWords(content) < 3) throw new HttpError(400, 'הטקסט קצר מדי');
-    return { title, level: str(b.level, 40), content, word_count: countWords(content) };
+    return {
+      title, level: str(b.level, 40), content, word_count: countWords(content),
+      practice_words: validateTextPracticeWords(b.practice_words),
+    };
   }
 
-  route('GET', '/api/texts', async ({ db }) => ({
-    texts: await db.query(`SELECT t.id, t.title, t.level, t.word_count, t.active, t.created_at, u.display_name AS created_by_name,
+  route('GET', '/api/texts', async ({ db }) => {
+    const rows = await db.query(`SELECT t.id, t.title, t.level, t.word_count, t.practice_words, t.active, t.created_at, u.display_name AS created_by_name,
         (SELECT count(*)::int FROM readings r WHERE r.text_id = t.id) AS times_read
-      FROM texts t LEFT JOIN users u ON u.id = t.created_by ORDER BY t.active DESC, t.created_at DESC`),
-  }));
+      FROM texts t LEFT JOIN users u ON u.id = t.created_by ORDER BY t.active DESC, t.created_at DESC`);
+    return { texts: rows.map((t) => ({ ...t, practice_words: parseTextPracticeWords(t.practice_words) })) };
+  });
 
   route('GET', '/api/texts/(\\d+)', async ({ db, params }) => {
-    const t = await db.one('SELECT id, title, level, content, word_count, active FROM texts WHERE id = $1', [Number(params[0])]);
+    const t = await db.one('SELECT id, title, level, content, word_count, practice_words, active FROM texts WHERE id = $1', [Number(params[0])]);
     if (!t) throw new HttpError(404, 'הטקסט לא נמצא');
-    return { text: t };
+    return { text: { ...t, practice_words: parseTextPracticeWords(t.practice_words) } };
   });
 
   route('POST', '/api/texts', { maxBody: 200_000 }, async ({ db, body, user }) => {
     const t = validateText(body);
-    const row = await db.one(`INSERT INTO texts (title, level, content, word_count, created_by) VALUES ($1, $2, $3, $4, $5) RETURNING id`,
-      [t.title, t.level, t.content, t.word_count, user.id]);
+    const row = await db.one(
+      `INSERT INTO texts (title, level, content, word_count, practice_words, created_by)
+       VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
+      [t.title, t.level, t.content, t.word_count, t.practice_words, user.id],
+    );
     return { id: row.id };
   });
 
-  route('PUT', '/api/texts/(\\d+)', { maxBody: 200_000 }, async ({ db, params, body }) => {
+  route('PUT', '/api/texts/(\\d+)', { maxBody: 200_000 }, async ({ db, params, body, user }) => {
     const id = Number(params[0]);
     if (!(await db.one('SELECT 1 FROM texts WHERE id = $1', [id]))) throw new HttpError(404, 'הטקסט לא נמצא');
     // Changing the words of a text that was already read would shift saved error marks.
@@ -779,12 +832,27 @@ export function createApp(dbOrPromise, {
     const t = validateText(body);
     if (used) {
       const cur = await db.one('SELECT content FROM texts WHERE id = $1', [id]);
-      if (cur.content !== t.content) throw new HttpError(409, 'כבר הקריאו את הטקסט הזה, ולכן אי אפשר לשנות את התוכן שלו (אפשר לשנות שם ורמה). כדי לשנות תוכן, יוצרים טקסט חדש.');
+      if (cur.content !== t.content) throw new HttpError(409, 'כבר הקריאו את הטקסט הזה, ולכן אי אפשר לשנות את התוכן שלו (אפשר לשנות שם, רמה ומילות אימון). כדי לשנות תוכן, יוצרים טקסט חדש.');
     }
     const active = body.active === undefined ? true : !!body.active;
-    await db.query('UPDATE texts SET title = $1, level = $2, content = $3, word_count = $4, active = $5 WHERE id = $6',
-      [t.title, t.level, t.content, t.word_count, active, id]);
-    return { ok: true };
+    await db.query(
+      'UPDATE texts SET title = $1, level = $2, content = $3, word_count = $4, practice_words = $5, active = $6 WHERE id = $7',
+      [t.title, t.level, t.content, t.word_count, t.practice_words, active, id],
+    );
+    let syncedStudents = 0;
+    const stdWords = parseTextPracticeWords(t.practice_words);
+    if (body.sync_to_readers && stdWords.length) {
+      const readers = await db.query(
+        `SELECT DISTINCT r.student_id FROM readings r JOIN students s ON s.id = r.student_id
+         WHERE r.text_id = $1 AND s.active = true`,
+        [id],
+      );
+      for (const r of readers) {
+        const added = await insertPracticeWordsForStudent(db, { studentId: r.student_id, items: stdWords, userId: user.id });
+        if (added.length) syncedStudents++;
+      }
+    }
+    return { ok: true, synced_students: syncedStudents };
   });
 
   // Delete a text that was never read; a text that was read is archived instead (its marks stay viewable).

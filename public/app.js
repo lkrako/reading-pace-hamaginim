@@ -14,7 +14,7 @@ import { TIERS, computeAchievements, earnedIds, earnedCount, totalLevels, maxStr
 import { tokenizeText, letterClusters, summarizeMarks } from '/text-tools.js';
 import { ATTENTION_CATEGORIES, ATTENTION_PRIORITIES, ATTENTION_STATUSES } from '/attention.js';
 import { createVisitReporter } from '/family-visits.js';
-import { analyzeWord } from '/hebrew-words.js';
+import { analyzeWord, cleanHebrewWord, extractSentenceForWord, stripNikud } from '/hebrew-words.js';
 import { practiceStationCard, openPracticeStudio, openWordPickerModal, starsBar, rankBanner, availableGamesFor } from '/word-practice.js';
 
 /** Gendered Hebrew: g(student, 'קרא', 'קראה') → by the student's gender, or 'קרא/ה' when unknown. */
@@ -1173,21 +1173,32 @@ async function familyView(token, { celebrateAfter = false } = {}) {
   };
 
   let currentPractice = practice;
-  const practiceMount = h('div');
+  const practiceMount = h('div', { id: 'practice-station' });
+  const heroActionMount = h('div', { class: 'fam-hero-cta' });
+  const openStudentStudio = (game = 'builder', wordId = null, difficulty = 'normal') => openPracticeStudio({
+    student: st,
+    practice: currentPractice,
+    initialGame: game,
+    initialWordId: wordId,
+    difficulty,
+    submitPractice: (body) => api('POST', `${api$}/practice`, body),
+    onUpdated: (nextPractice) => { currentPractice = nextPractice; renderPractice(); },
+    openModal, closeModal, toast,
+  });
   const renderPractice = () => {
+    const activeCount = (currentPractice?.words || []).filter((w) => w.status === 'active').length;
+    const pts = currentPractice?.stats?.points || 0;
+    heroActionMount.replaceChildren(...(activeCount ? [
+      h('button', {
+        type: 'button',
+        class: 'cta pw-hero-btn',
+        onclick: () => openStudentStudio('builder'),
+      }, `🎮 משחקי מילים (${activeCount} מילים${pts ? ` · ⭐ ${pts}` : ''})`),
+    ] : []));
     const card = practiceStationCard({
       student: st,
       practice: currentPractice,
-      onStart: (game, wordId, difficulty) => openPracticeStudio({
-        student: st,
-        practice: currentPractice,
-        initialGame: game,
-        initialWordId: wordId,
-        difficulty,
-        submitPractice: (body) => api('POST', `${api$}/practice`, body),
-        onUpdated: (nextPractice) => { currentPractice = nextPractice; renderPractice(); },
-        openModal, closeModal, toast,
-      }),
+      onStart: (game, wordId, difficulty) => openStudentStudio(game, wordId, difficulty),
     });
     practiceMount.replaceChildren(...(card ? [card] : []));
   };
@@ -1210,9 +1221,10 @@ async function familyView(token, { celebrateAfter = false } = {}) {
     h('section', { class: 'fam-hero' },
       h('div', { class: 'fam-hello' }, `שלום למשפחה של ${st.first_name} 👋`),
       h('h1', {}, `כרטיס הקריאה של ${st.first_name}`),
-      h('p', { class: 'encourage' }, encouragement(st, stats))),
-    weekCard(st, stats, readings),
+      h('p', { class: 'encourage' }, encouragement(st, stats)),
+      heroActionMount),
     practiceMount,
+    weekCard(st, stats, readings),
     reminderCard(st, api$),
     funFacts(st, stats, readings),
     paceJourney(st, stats),
@@ -1556,7 +1568,9 @@ async function studentView(id, { prevEarned = null, promptReading = null } = {})
     title: `רישום קריאה – ${fullName(st)}`,
     onSave: async (d) => {
       const { reading: saved } = await api('POST', `/api/students/${id}/readings`, d);
-      toast('נשמר');
+      toast(saved?.auto_practice_added
+        ? `נשמר! נוספו ${saved.auto_practice_added} מילות אימון קבועות מהטקסט ✨`
+        : 'נשמר');
       let hasMarks = false;
       if (saved?.text_id && saved?.reading_marks) {
         try { hasMarks = (JSON.parse(saved.reading_marks)?.marks?.length || 0) > 0; } catch { /* ignore */ }
@@ -1767,35 +1781,134 @@ async function readTextFile(file) {
 function textForm(initial, onSaved) {
   const err = errorBox();
   const used = initial?.times_read > 0;
-  const content = h('textarea', { name: 'content', class: 'text-content-input', rows: 12, required: true, readOnly: used,
+  const content = h('textarea', { name: 'content', class: 'text-content-input', rows: 10, required: true, readOnly: used,
     placeholder: 'מדביקים כאן את הטקסט (אפשר עם ניקוד). ירידות שורה נשמרות.' }, initial?.content || '');
   const count = h('span', { class: 'muted small' });
-  const updateCount = () => { count.textContent = `${tokenizeText(content.value).filter((t) => t.word).length} מילים`; };
-  content.addEventListener('input', updateCount);
+
+  // Standard practice words defined on the text itself (auto-assigned to every student who reads this text!).
+  const selectedStd = new Map(); // plain -> { word, context_sentence }
+  for (const item of initial?.practice_words || []) {
+    const w = cleanHebrewWord(typeof item === 'string' ? item : item?.word);
+    if (w) selectedStd.set(stripNikud(w), { word: w, context_sentence: item?.context_sentence || '' });
+  }
+  let syncToReaders = used;
+
+  const pickerPreview = h('div', { class: 'mark-text pw-text-picker', dir: 'rtl' });
+  const selectedBar = h('div', { class: 'pw-std-selected' });
+  const stdCount = h('span', { class: 'badge' });
+  const manualStdInput = h('input', {
+    type: 'text', dir: 'rtl', maxLength: 60,
+    placeholder: 'או הוספת מילה ידנית עם ניקוד…',
+    'aria-label': 'הוספת מילת אימון קבועה ידנית',
+  });
+
+  const renderStdWords = () => {
+    const tokens = tokenizeText(content.value);
+    const wordTotal = tokens.filter((t) => t.word).length;
+    count.textContent = `${wordTotal} מילים`;
+    stdCount.textContent = `${selectedStd.size} מילות אימון קבועות`;
+    stdCount.className = `badge ${selectedStd.size ? 'ok' : ''}`;
+
+    if (!wordTotal) {
+      pickerPreview.replaceChildren(h('span', { class: 'muted small' }, 'הדביקו טקסט למעלה ואז לחצו כאן על מילים כדי לסמן אותן כמילות אימון קבועות.'));
+    } else {
+      pickerPreview.replaceChildren(...tokens.map((t) => {
+        if (t.newline) return h('br');
+        if (!t.word) return t.text;
+        const cleaned = cleanHebrewWord(t.text);
+        const plain = stripNikud(cleaned);
+        const isOn = cleaned && selectedStd.has(plain);
+        return h('span', {
+          class: `mw pw-pickable${isOn ? ' pw-picked' : ''}`,
+          role: 'button',
+          tabIndex: 0,
+          onclick: () => {
+            if (!cleaned) return;
+            if (selectedStd.has(plain)) selectedStd.delete(plain);
+            else if (selectedStd.size < 15) {
+              selectedStd.set(plain, {
+                word: cleaned,
+                context_sentence: extractSentenceForWord(content.value, t.index),
+              });
+            } else {
+              toast('אפשר לסמן עד 15 מילות אימון קבועות לטקסט');
+            }
+            renderStdWords();
+          },
+        }, t.text);
+      }));
+    }
+
+    selectedBar.replaceChildren(...(selectedStd.size
+      ? [...selectedStd.entries()].map(([plain, item]) => h('button', {
+        type: 'button', class: 'pw-std-chip', dir: 'rtl',
+        title: item.context_sentence || 'לחצו להסרה',
+        onclick: () => { selectedStd.delete(plain); renderStdWords(); },
+      }, `⭐ ${item.word} ×`))
+      : [h('span', { class: 'muted small' }, 'עוד לא נבחרו מילים קבועות לטקסט הזה.')]));
+  };
+
+  const addManualStd = () => {
+    const cleaned = cleanHebrewWord(manualStdInput.value);
+    if (!cleaned) return;
+    if (selectedStd.size >= 15 && !selectedStd.has(stripNikud(cleaned))) {
+      toast('אפשר לסמן עד 15 מילות אימון קבועות לטקסט');
+      return;
+    }
+    selectedStd.set(stripNikud(cleaned), { word: cleaned, context_sentence: '' });
+    manualStdInput.value = '';
+    renderStdWords();
+  };
+  manualStdInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addManualStd(); } });
+  content.addEventListener('input', renderStdWords);
+
   const file = h('input', { type: 'file', accept: '.txt,text/plain', hidden: true, onchange: async (e) => {
     const f = e.target.files[0]; if (!f) return;
     content.value = (await readTextFile(f)).trim();
     if (!form.elements.title.value) form.elements.title.value = f.name.replace(/\.[^.]+$/, '');
-    updateCount();
+    renderStdWords();
   } });
+
   const form = h('form', { class: 'grid' },
     h('h2', {}, initial ? 'עריכת טקסט' : 'טקסט חדש'),
     h('div', { class: 'form-grid' },
       h('label', {}, 'שם הטקסט', h('input', { name: 'title', required: true, maxLength: 120, value: initial?.title || '' })),
       h('label', {}, 'רמה / שכבה (לא חובה)', h('input', { name: 'level', maxLength: 40, value: initial?.level || '', placeholder: 'לדוגמה: כיתה ב׳' }))),
-    used ? h('p', { class: 'warn-note small' }, 'כבר הקריאו את הטקסט הזה, ולכן אי אפשר לשנות את התוכן שלו (הסימונים שנשמרו תלויים בו). אפשר לשנות שם ורמה.')
+    used ? h('p', { class: 'warn-note small' }, 'כבר הקריאו את הטקסט הזה, ולכן אי אפשר לשנות את התוכן שלו. אפשר לשנות שם, רמה ומילות אימון קבועות.')
       : h('div', { class: 'row' }, h('button', { type: 'button', onclick: () => file.click() }, '📂 העלאת קובץ טקסט (.txt)'),
         h('span', { class: 'muted small' }, 'מקובץ Word: מעתיקים את הטקסט ומדביקים כאן.'), file),
     content, count,
+    h('fieldset', { class: 'grid pw-std-fieldset' },
+      h('legend', {}, '⭐ מילות אימון קבועות של הטקסט (לא חובה)'),
+      h('div', { class: 'row spread' },
+        h('span', { class: 'small muted' }, 'לחצו על מילים בטקסט למטה – הן יישלחו אוטומטית לאימון לכל תלמיד/ה שיקראו את הטקסט, בנוסף למילות הטעות האישיות.'),
+        stdCount),
+      pickerPreview,
+      selectedBar,
+      h('div', { class: 'row pw-manual-row' },
+        manualStdInput,
+        h('button', { type: 'button', onclick: addManualStd }, '+ הוספה')),
+      used ? h('label', { class: 'row small' },
+        h('input', { type: 'checkbox', checked: syncToReaders, onchange: (e) => { syncToReaders = e.target.checked; } }),
+        'להוסיף את מילות האימון האלו גם לכרטיסים של תלמידים שכבר קראו את הטקסט הזה') : null),
     err,
     h('div', { class: 'row' }, h('button', { class: 'primary', type: 'submit' }, 'שמירה'), h('button', { type: 'button', onclick: closeModal }, 'ביטול')));
-  updateCount();
+  renderStdWords();
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     try {
       const d = formData(form);
-      if (initial) await api('PUT', `/api/texts/${initial.id}`, { ...d, active: true }); else await api('POST', '/api/texts', d);
-      closeModal(); toast('הטקסט נשמר'); onSaved();
+      const practice_words = [...selectedStd.values()];
+      if (initial) {
+        const res = await api('PUT', `/api/texts/${initial.id}`, { ...d, practice_words, sync_to_readers: syncToReaders, active: true });
+        closeModal();
+        toast(res.synced_students ? `הטקסט נשמר ומילות האימון נוספו ל־${res.synced_students} תלמידים ✨` : 'הטקסט נשמר');
+      } else {
+        await api('POST', '/api/texts', { ...d, practice_words });
+        closeModal();
+        toast('הטקסט נשמר');
+      }
+      onSaved();
     } catch (ex) { showError(err, ex); }
   });
   openModal(form);
@@ -1808,18 +1921,22 @@ async function textsView() {
   const preview = async (t) => {
     const { text } = await api('GET', `/api/texts/${t.id}`);
     openModal(h('div', { class: 'grid' }, h('h2', {}, text.title),
+      text.practice_words?.length ? h('div', { class: 'pw-std-selected' },
+        h('span', { class: 'small muted' }, '⭐ מילות אימון קבועות: '),
+        text.practice_words.map((w) => h('span', { class: 'pw-std-chip static', dir: 'rtl' }, w.word))) : null,
       textMarker(text.content, { end: null, marks: [] }, { readOnly: true }), h('button', { onclick: closeModal }, 'סגירה')));
   };
   $app.replaceChildren(
     h('div', { class: 'row spread' }, h('h1', {}, '📄 טקסטים לקריאה'),
       h('button', { class: 'primary', onclick: () => textForm(null, reload) }, '+ טקסט חדש')),
-    h('p', { class: 'muted' }, 'טקסטים שהועלו כאן אפשר לבחור ברישום קריאה של צוות בית הספר. התלמיד/ה קוראים מהמסך והמורה מסמנת שגיאות של מילה, צירוף או תנועה.'),
+    h('p', { class: 'muted' }, 'טקסטים שהועלו כאן אפשר לבחור ברישום קריאה של צוות בית הספר. אפשר גם לסמן בכל טקסט מילות אימון קבועות שיישלחו אוטומטית לכל תלמיד/ה שקורא/ת אותו.'),
     h('section', { class: 'card table-wrap' }, texts.length ? h('table', {},
-      h('thead', {}, h('tr', {}, h('th', {}, 'שם'), h('th', {}, 'רמה'), h('th', {}, 'מילים'), h('th', {}, 'הוקרא'), h('th', {}))),
+      h('thead', {}, h('tr', {}, h('th', {}, 'שם'), h('th', {}, 'רמה'), h('th', {}, 'מילים'), h('th', {}, 'מילות אימון'), h('th', {}, 'הוקרא'), h('th', {}))),
       h('tbody', {}, texts.map((t) => h('tr', { class: t.active ? '' : 'inactive' },
         h('td', {}, h('button', { class: 'link', onclick: () => preview(t) }, t.title), t.active ? null : h('span', { class: 'badge' }, ' בארכיון')),
         h('td', {}, t.level || '—'),
         h('td', {}, t.word_count),
+        h('td', {}, t.practice_words?.length ? h('span', { class: 'badge ok' }, `⭐ ${t.practice_words.length}`) : '—'),
         h('td', {}, t.times_read ? `${t.times_read} פעמים` : '—'),
         h('td', {}, h('span', { class: 'row' },
           h('button', { class: 'link', onclick: () => open(t) }, 'עריכה'),
