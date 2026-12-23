@@ -37,38 +37,8 @@ export function cleanHebrewWord(raw) {
 }
 
 /**
- * Extracts the containing vocalized sentence around a given word index in a library text.
- * Keeps long sentences focused (up to ~8 words around the target) so pyramids stay crisp and readable.
- */
-export function extractSentenceForWord(textContent, wordIndex) {
-  const tokens = tokenizeText(textContent || '');
-  const pos = tokens.findIndex((t) => t.word && t.index === wordIndex);
-  if (pos === -1) return '';
-
-  const isBoundary = (t) => t.newline || /[.!?؟…]\s*$/.test(t.text);
-  let start = pos;
-  while (start > 0 && !isBoundary(tokens[start - 1])) start--;
-  let end = pos;
-  while (end < tokens.length - 1 && !isBoundary(tokens[end])) end++;
-
-  // Collect word positions inside [start..end]
-  const wordPositions = [];
-  for (let i = start; i <= end; i++) {
-    if (tokens[i].word) wordPositions.push(i);
-  }
-  const targetRank = wordPositions.indexOf(pos);
-  if (wordPositions.length > 8 && targetRank !== -1) {
-    const winStartRank = Math.max(0, Math.min(targetRank - 2, wordPositions.length - 7));
-    const winEndRank = Math.min(wordPositions.length - 1, winStartRank + 6);
-    start = wordPositions[winStartRank];
-    end = wordPositions[winEndRank];
-  }
-  return tokens.slice(start, end + 1).map((t) => t.text).join('').replace(/\s+/g, ' ').trim();
-}
-
-/**
  * Extracts deduplicated challenging words from a library text + teacher's reading_marks.
- * Returns [{ word, plain, reasons: ('word'|'phrase'|'vowel')[], focusCluster: number|null, count, firstIndex, contextSentence }]
+ * Returns [{ word, plain, reasons: ('word'|'phrase'|'vowel')[], focusCluster: number|null, count, firstIndex }]
  */
 export function extractMarkedWords(textContent, readingMarks) {
   let state = { end: null, marks: [] };
@@ -92,7 +62,6 @@ export function extractMarkedWords(textContent, readingMarks) {
     const word = cleanHebrewWord(raw);
     if (!word || !HEBREW_LETTER.test(word)) return;
     const plain = stripNikud(word);
-    // Remap cluster index if leading punctuation was stripped.
     let adjustedCluster = null;
     if (clusterIdx !== null && clusterIdx !== undefined) {
       const rawClusters = letterClusters(raw);
@@ -111,7 +80,6 @@ export function extractMarkedWords(textContent, readingMarks) {
     } else {
       collected.set(plain, {
         word, plain, reasons: [reason], focusCluster: adjustedCluster, count: 1, firstIndex: wordIndex,
-        contextSentence: extractSentenceForWord(textContent, wordIndex),
       });
     }
   };
@@ -803,123 +771,29 @@ export function generateLookalikes(word, pool = [], optsOrRng = Math.random) {
 }
 
 /**
- * Active morphology transformation tasks: child applies the learned affix rule to a NEW base word!
+ * Visual analogy pairs for learning affixes WITHOUT reading heavy grammar explanations!
+ * The child sees:  יֶלֶד ← יְלָדִים  and completes:  כּוֹכָב ← [?]
  */
-const APPLY_TASKS_BY_RULE = {
-  pre_ha: {
-    prompt: (w) => `במילה "${w}" התחילית הַ־ מציינת דבר מסוים. איך מוסיפים ה׳ הידיעה למילה "סֵפֶר"?`,
-    answer: 'הַסֵּפֶר',
-    distractors: ['וְסֵפֶר', 'בְּסֵפֶר', 'סְפָרִים'],
-    explain: 'בדיוק! מוסיפים הַ־ בהתחלה: סֵפֶר → הַסֵּפֶר.',
-  },
-  pre_ve_ha: {
-    prompt: (w) => `במילה "${w}" יש שתי תחיליות יחד: וְ + הַ. איך מחברים "וגם הַכֶּלֶב" למילה אחת?`,
-    answer: 'וְהַכֶּלֶב',
-    distractors: ['הַכֶּלֶב', 'וְכֶלֶב', 'בַּכֶּלֶב'],
-    explain: 'מעולה! וְ (חיבור) + הַ (הידיעה) + כֶּלֶב = וְהַכֶּלֶב.',
-  },
-  pre_ve: {
-    prompt: (w) => `במילה "${w}" ו׳ החיבור מחברת מילה נוספת. איך מחברים "וגם יֶלֶד" במילה אחת?`,
-    answer: 'וְיֶלֶד',
-    distractors: ['הַיֶּלֶד', 'לְיֶלֶד', 'בְּיֶלֶד'],
-    explain: 'נכון! ו׳ החיבור בראש המילה: וְיֶלֶד.',
-  },
-  pre_be: {
-    prompt: (w) => `במילה "${w}" התחילית בַּ־ היא קיצור של "בתוך ה...". איך אומרים "בתוך הַכִּתָּה" במילה אחת?`,
-    answer: 'בַּכִּתָּה',
-    distractors: ['לַכִּתָּה', 'מֵהַכִּתָּה', 'כַּכִּתָּה'],
-    explain: 'בול! בְּ + הַכִּתָּה = בַּכִּתָּה.',
-  },
-  pre_le: {
-    prompt: (w) => `במילה "${w}" התחילית לְ/לַ־ מראה כיוון או פעולה. איך אומרים "אֶל הַגַּן" במילה אחת?`,
-    answer: 'לַגַּן',
-    distractors: ['בַּגַּן', 'מֵהַגַּן', 'כַּגַּן'],
-    explain: 'נכון מאוד! לְ + הַגַּן = לַגַּן.',
-  },
-  pre_mi: {
-    prompt: (w) => `במילה "${w}" התחילית מִ־/מְ־ פותחת את המילה. איך אומרים "מִן הַבַּיִת" במילה אחת?`,
-    answer: 'מֵהַבַּיִת',
-    distractors: ['בַּבַּיִת', 'לַבַּיִת', 'וְהַבַּיִת'],
-    explain: 'מצוין! מִן + הַבַּיִת = מֵהַבַּיִת.',
-  },
-  pre_she: {
-    prompt: (w) => `במילה "${w}" התחילית שֶׁ־ פירושה "אֲשֶׁר". איך מחברים "אֲשֶׁר קָרָא" למילה אחת?`,
-    answer: 'שֶׁקָּרָא',
-    distractors: ['וְקָרָא', 'לִקְרוֹא', 'בְּקָרָא'],
-    explain: 'בדיוק! שֶׁ + קָרָא = שֶׁקָּרָא.',
-  },
-  pre_ke: {
-    prompt: (w) => `במילה "${w}" התחילית כַּ־ פירושה "כְּמוֹ ה...". איך אומרים "כְּמוֹ הַשֶּׁמֶשׁ" במילה אחת?`,
-    answer: 'כַּשֶּׁמֶשׁ',
-    distractors: ['בַּשֶּׁמֶשׁ', 'לַשֶּׁמֶשׁ', 'הַשֶּׁמֶשׁ'],
-    explain: 'נכון! כְּ + הַשֶּׁמֶשׁ = כַּשֶּׁמֶשׁ.',
-  },
-  pre_hit: {
-    prompt: (w) => `במילה "${w}" התחילית הִתְ־ פותחת פועל. איזו מילה חדשה נבנתה עם אותה תחילית משורש ל-ב-ש?`,
-    answer: 'הִתְלַבֵּשׁ',
-    distractors: ['לָבַשׁ', 'לְבוּשׁ', 'מַלְבִּישׁ'],
-    explain: 'מעולה! הִתְ + ל-ב-ש = הִתְלַבֵּשׁ.',
-  },
-  suf_im: {
-    prompt: (w) => `במילה "${w}" הסיומת ־ִים הופכת יחיד לרבים. איך נהפוך את המילה "כּוֹכָב" לרבים לפי אותו כלל?`,
-    answer: 'כּוֹכָבִים',
-    distractors: ['כּוֹכָבוֹת', 'כּוֹכָבוּת', 'הַכּוֹכָב'],
-    explain: 'אלופים! מוסיפים ־ִים בסוף: כּוֹכָב → כּוֹכָבִים.',
-  },
-  suf_ot: {
-    prompt: (w) => `במילה "${w}" הסיומת ־וֹת מציינת רבות. איך נהפוך את "תְּמוּנָה" לרבות לפי אותו כלל?`,
-    answer: 'תְּמוּנוֹת',
-    distractors: ['תְּמוּנִים', 'תְּמוּנוּת', 'הַתְּמוּנָה'],
-    explain: 'בדיוק! מחליפים ל־וֹת: תְּמוּנָה → תְּמוּנוֹת.',
-  },
-  suf_ut: {
-    prompt: (w) => `במילה "${w}" הסיומת ־וּת יוצרת שם מופשט. איזו מילה נוצרת מהמילה "זָהִיר" עם סיומת ־וּת?`,
-    answer: 'זְהִירוּת',
-    distractors: ['זְהִירוֹת', 'זְהִירִים', 'הַזָּהִיר'],
-    explain: 'חד! נקודה באמצע הו׳ = אוּ: זְהִירוּת.',
-  },
-  suf_ayim: {
-    prompt: (w) => `במילה "${w}" הסיומת ־ַיִם מציינת זוג. איך אומרים זוג של "עַיִן" לפי אותו כלל?`,
-    answer: 'עֵינַיִם',
-    distractors: ['עֵינִים', 'עֵינוֹת', 'הָעַיִן'],
-    explain: 'נכון! עַיִן → עֵינַיִם (זוגי).',
-  },
-  suf_it: {
-    prompt: (w) => `במילה "${w}" הסיומת ־ִית יכולה לציין חפץ קטן. איך קוראים ל"כַּף" קטנה לפי אותו כלל?`,
-    answer: 'כַּפִּית',
-    distractors: ['כַּפּוֹת', 'כַּפּוֹן', 'הַכַּף'],
-    explain: 'בדיוק! כַּף → כַּפִּית.',
-  },
-  suf_on: {
-    prompt: (w) => `במילה "${w}" הסיומת ־וֹן מציינת הקטנה או אוסף. איך קוראים ל"סֵפֶר" קטן לפי אותו כלל?`,
-    answer: 'סִפְרוֹן',
-    distractors: ['סְפָרִים', 'סִפְרִיָּה', 'הַסֵּפֶר'],
-    explain: 'מעולה! סֵפֶר → סִפְרוֹן.',
-  },
-  suf_ti: {
-    prompt: (w) => `במילה "${w}" הסיומת ־תִּי אומרת "אני בעבר". איך אומרים "אני" בעבר לפועל "לָמַד"?`,
-    answer: 'לָמַדְתִּי',
-    distractors: ['לָמַדְנוּ', 'לָמְדוּ', 'לוֹמֵד'],
-    explain: 'נכון! מוסיפים ־תִּי בסוף: לָמַד → לָמַדְתִּי.',
-  },
-  suf_nu: {
-    prompt: (w) => `במילה "${w}" הסיומת ־נוּ אומרת "אנחנו". איך אומרים "אנחנו" בעבר לפועל "קָרָא"?`,
-    answer: 'קָרָאנוּ',
-    distractors: ['קָרָאתִי', 'קָרְאוּ', 'קוֹרֵא'],
-    explain: 'בדיוק! קָרָא → קָרָאנוּ.',
-  },
-  suf_ah: {
-    prompt: (w) => `במילה "${w}" הסיומת ־ָה מסמנת נקבה. איך נהפוך את "יֶלֶד" לנקבה לפי אותו כלל?`,
-    answer: 'יַלְדָּה',
-    distractors: ['יְלָדִים', 'יַלְדוֹן', 'הַיֶּלֶד'],
-    explain: 'מצוין! סיומת קמץ + ה׳: יַלְדָּה.',
-  },
-  suf_u: {
-    prompt: (w) => `במילה "${w}" הסיומת ־וּ אומרת "הם בעבר". איך אומרים "הם" בעבר לפועל "הָלַךְ"?`,
-    answer: 'הָלְכוּ',
-    distractors: ['הָלַכְתִּי', 'הָלַכְנוּ', 'הוֹלֵךְ'],
-    explain: 'נכון! שורוק בסוף פועל: הָלְכוּ.',
-  },
+const VISUAL_ANALOGIES = {
+  pre_ha: { affix: 'הַ־', role: 'prefix', exFrom: 'בַּיִת', exTo: 'הַבַּיִת', targetFrom: 'סֵפֶר', answer: 'הַסֵּפֶר', distractors: ['וְסֵפֶר', 'בְּסֵפֶר', 'סְפָרִים'] },
+  pre_ve_ha: { affix: 'וְהַ־', role: 'prefix', exFrom: 'סֵפֶר', exTo: 'וְהַסֵּפֶר', targetFrom: 'כֶּלֶב', answer: 'וְהַכֶּלֶב', distractors: ['הַכֶּלֶב', 'וְכֶלֶב', 'בַּכֶּלֶב'] },
+  pre_ve: { affix: 'וְ־', role: 'prefix', exFrom: 'סֵפֶר', exTo: 'וְסֵפֶר', targetFrom: 'יֶלֶד', answer: 'וְיֶלֶד', distractors: ['הַיֶּלֶד', 'לְיֶלֶד', 'בְּיֶלֶד'] },
+  pre_be: { affix: 'בַּ־', role: 'prefix', exFrom: 'גַּן', exTo: 'בַּגַּן', targetFrom: 'כִּתָּה', answer: 'בַּכִּתָּה', distractors: ['לַכִּתָּה', 'מֵהַכִּתָּה', 'כַּכִּתָּה'] },
+  pre_le: { affix: 'לַ־', role: 'prefix', exFrom: 'בַּיִת', exTo: 'לַבַּיִת', targetFrom: 'גַּן', answer: 'לַגַּן', distractors: ['בַּגַּן', 'מֵהַגַּן', 'כַּגַּן'] },
+  pre_mi: { affix: 'מֵהַ־', role: 'prefix', exFrom: 'גַּן', exTo: 'מֵהַגַּן', targetFrom: 'בַּיִת', answer: 'מֵהַבַּיִת', distractors: ['בַּבַּיִת', 'לַבַּיִת', 'וְהַבַּיִת'] },
+  pre_she: { affix: 'שֶׁ־', role: 'prefix', exFrom: 'הָיָה', exTo: 'שֶׁהָיָה', targetFrom: 'קָרָא', answer: 'שֶׁקָּרָא', distractors: ['וְקָרָא', 'לִקְרוֹא', 'בְּקָרָא'] },
+  pre_ke: { affix: 'כַּ־', role: 'prefix', exFrom: 'יָם', exTo: 'כַּיָּם', targetFrom: 'שֶׁמֶשׁ', answer: 'כַּשֶּׁמֶשׁ', distractors: ['בַּשֶּׁמֶשׁ', 'לַשֶּׁמֶשׁ', 'הַשֶּׁמֶשׁ'] },
+  pre_hit: { affix: 'הִתְ־', role: 'prefix', exFrom: 'חָבֵר', exTo: 'הִתְחַבֵּר', targetFrom: 'לָבַשׁ', answer: 'הִתְלַבֵּשׁ', distractors: ['לְבוּשׁ', 'מַלְבִּישׁ', 'לָבְשׁוּ'] },
+  suf_im: { affix: '־ִים', role: 'suffix', exFrom: 'יֶלֶד', exTo: 'יְלָדִים', targetFrom: 'כּוֹכָב', answer: 'כּוֹכָבִים', distractors: ['כּוֹכָבוֹת', 'כּוֹכָבוּת', 'הַכּוֹכָב'] },
+  suf_ot: { affix: '־וֹת', role: 'suffix', exFrom: 'כִּתָּה', exTo: 'כִּתּוֹת', targetFrom: 'תְּמוּנָה', answer: 'תְּמוּנוֹת', distractors: ['תְּמוּנִים', 'תְּמוּנוּת', 'הַתְּמוּנָה'] },
+  suf_ut: { affix: '־וּת', role: 'suffix', exFrom: 'חָבֵר', exTo: 'חֲבֵרוּת', targetFrom: 'זָהִיר', answer: 'זְהִירוּת', distractors: ['זְהִירוֹת', 'זְהִירִים', 'הַזָּהִיר'] },
+  suf_ayim: { affix: '־ַיִם', role: 'suffix', exFrom: 'יָד', exTo: 'יָדַיִם', targetFrom: 'עַיִן', answer: 'עֵינַיִם', distractors: ['עֵינִים', 'עֵינוֹת', 'הָעַיִן'] },
+  suf_it: { affix: '־ִית', role: 'suffix', exFrom: 'כּוֹס', exTo: 'כּוֹסִית', targetFrom: 'כַּף', answer: 'כַּפִּית', distractors: ['כַּפּוֹת', 'כַּפּוֹן', 'הַכַּף'] },
+  suf_on: { affix: '־וֹן', role: 'suffix', exFrom: 'יֶלֶד', exTo: 'יַלְדוֹן', targetFrom: 'סֵפֶר', answer: 'סִפְרוֹן', distractors: ['סְפָרִים', 'סִפְרִיָּה', 'הַסֵּפֶר'] },
+  suf_ti: { affix: '־תִּי', role: 'suffix', exFrom: 'קָרָא', exTo: 'קָרָאתִי', targetFrom: 'לָמַד', answer: 'לָמַדְתִּי', distractors: ['לָמַדְנוּ', 'לָמְדוּ', 'לוֹמֵד'] },
+  suf_nu: { affix: '־נוּ', role: 'suffix', exFrom: 'לָמַד', exTo: 'לָמַדְנוּ', targetFrom: 'קָרָא', answer: 'קָרָאנוּ', distractors: ['קָרָאתִי', 'קָרְאוּ', 'קוֹרֵא'] },
+  suf_ah: { affix: '־ָה', role: 'suffix', exFrom: 'תַּלְמִיד', exTo: 'תַּלְמִידָה', targetFrom: 'יֶלֶד', answer: 'יַלְדָּה', distractors: ['יְלָדִים', 'יַלְדוֹן', 'הַיֶּלֶד'] },
+  suf_u: { affix: '־וּ', role: 'suffix', exFrom: 'צָחַק', exTo: 'צָחֲקוּ', targetFrom: 'הָלַךְ', answer: 'הָלְכוּ', distractors: ['הָלַכְתִּי', 'הָלַכְנוּ', 'הוֹלֵךְ'] },
 };
 
 const DISTRACTOR_WORDS_BY_RULE = {
@@ -948,8 +822,10 @@ const DISTRACTOR_WORDS_BY_RULE = {
 };
 
 /**
- * Generates Pattern & Affix Detective questions for a list of practice words.
- * Prioritizes active application (יישום הכלל על מילה חדשה) and transfer over passive recognition.
+ * Generates visual, minimal-text Affix & Pattern challenges designed for struggling readers:
+ * - 'analogy': visual pair (יֶלֶד ← יְלָדִים  |  כּוֹכָב ← ?) – zero grammar jargon!
+ * - 'match': visual start/end match (short 4-word prompt + color-coded affix + audio!)
+ * - 'syllables': simple clap/tap syllable count when no affix is present.
  */
 export function buildPatternQuestions(words, optsOrRng = Math.random) {
   const opts = typeof optsOrRng === 'function' ? { rng: optsOrRng } : (optsOrRng || {});
@@ -963,54 +839,65 @@ export function buildPatternQuestions(words, optsOrRng = Math.random) {
       teacherTip: entry.teacher_tip,
     });
     const rule = info.primaryRule;
-    const applyTask = APPLY_TASKS_BY_RULE[rule.id];
+    const analogy = VISUAL_ANALOGIES[rule.id];
 
-    // Active application challenge: transform a NEW base word using the exact affix rule!
-    if (applyTask && (challenge || idx % 2 === 0)) {
+    // Visual analogy pair: zero grammar rules to read – learn directly from a 2-word example!
+    if (analogy && (challenge || idx % 2 === 0)) {
       return {
         wordId: entry.id,
         word: info.word,
-        kind: 'apply',
-        prompt: applyTask.prompt(info.word),
-        hint: rule.rule,
-        answer: applyTask.answer,
-        options: shuffle([applyTask.answer, ...applyTask.distractors], rng),
-        explain: applyTask.explain,
+        kind: 'analogy',
+        affix: analogy.affix,
+        affixRole: analogy.role,
+        analogy: { exFrom: analogy.exFrom, exTo: analogy.exTo, targetFrom: analogy.targetFrom },
+        prompt: 'השלימו לפי הדוגמה:',
+        hint: analogy.role === 'prefix' ? `הוסיפו בהתחלה: ${analogy.affix}` : `הוסיפו בסוף: ${analogy.affix}`,
+        answer: analogy.answer,
+        options: shuffle([analogy.answer, ...analogy.distractors], rng),
+        explain: `${analogy.targetFrom} ← ${analogy.answer}!`,
       };
     }
 
-    // Transfer to a new vocalized word sharing the same rule.
-    const canTransfer = rule.id !== 'ph_syllables' && info.relatedWords.length > 0;
-    if (canTransfer) {
+    // Visual start / end / sound match (short 4-word prompt, no linguistic terminology!).
+    const canMatch = rule.id !== 'ph_syllables' && info.relatedWords.length > 0;
+    if (canMatch) {
       const answer = info.relatedWords[0];
       const distractors = (DISTRACTOR_WORDS_BY_RULE[rule.id] || ['בַּיִת', 'שֶׁמֶשׁ', 'גִּנָּה'])
         .filter((w) => stripNikud(w) !== info.plain && stripNikud(w) !== stripNikud(answer))
         .slice(0, 3);
+      const isSuffix = !!info.suffix && rule.id === info.suffix.id;
+      const isPrefix = !!info.prefix && rule.id === info.prefix.id;
       return {
         wordId: entry.id,
         word: info.word,
-        kind: 'transfer',
-        prompt: `במילה "${info.word}" מופיע הכלל: ${rule.label}. איזו מילה חדשה עובדת לפי אותו כלל בדיוק?`,
-        hint: rule.rule,
+        kind: 'match',
+        affix: rule.short,
+        affixRole: isSuffix ? 'suffix' : isPrefix ? 'prefix' : 'sound',
+        prompt: isSuffix ? 'איזו מילה נגמרת אותו דבר?'
+          : isPrefix ? 'איזו מילה מתחילה אותו דבר?'
+            : 'לאיזו מילה יש אותו צליל?',
+        hint: isSuffix ? `הביטו בסוף המילה: ${rule.short}`
+          : isPrefix ? `הביטו בתחילת המילה: ${rule.short}`
+            : `שימו לב לצליל: ${rule.short}`,
         answer,
         options: shuffle([answer, ...distractors], rng),
-        explain: `נכון! גם ב"${answer}" פועל הכלל ${rule.label} – ${rule.meaning}.`,
+        explain: `${info.word} ← ${answer}!`,
       };
     }
 
-    // Syllable count / chunking question for multi-syllable words without affixes.
+    // Syllable count fallback (short & concrete).
     const count = info.syllables.length;
     const nums = [...new Set([count, Math.max(1, count - 1), count + 1, count + 2])].slice(0, 4);
-    const label = (n) => (n === 1 ? 'הברה אחת' : `${n} הברות`);
+    const label = (n) => (n === 1 ? 'חלק אחד' : `${n} חלקים`);
     return {
       wordId: entry.id,
       word: info.word,
       kind: 'syllables',
-      prompt: `לכמה הברות ("קפיצות קריאה") מפרקים את המילה "${info.word}"?`,
-      hint: `קראו לאט לפי הקצב: ${info.syllables.join(' · ')}`,
+      prompt: 'לכמה חלקים מפרקים את המילה?',
+      hint: info.syllables.join(' · '),
       answer: label(count),
       options: shuffle(nums.map(label), rng),
-      explain: `בדיוק! ${info.word} = ${info.syllables.join(' · ')} (${label(count)}).`,
+      explain: `${info.syllables.join(' · ')} (${label(count)})`,
     };
   });
 }
@@ -1077,213 +964,10 @@ export function buildWordPuzzles(words, optsOrRng = Math.random) {
       pieces,
       distractors,
       scrambled,
-      rule: info.primaryRule,
       parts: info.parts,
       teacherTip: info.teacherTip,
     };
   });
-}
-
-// ---------- Pyramid Sentences (משפטי פירמידה – המילה תמיד ראשונה, +1 מילה בכל שורה, מגוון משפטים) ----------
-
-const PYRAMID_TEMPLATES = {
-  suf_im: [
-    (w) => `${w} טוֹבִים עוֹזְרִים זֶה לָזֶה בַּחָצֵר.`,
-    (w) => `${w} חֲדָשִׁים מְחַכִּים לָנוּ בְּכָל בֹּקֶר.`,
-    (w) => `${w} רַבִּים הִגִּיעוּ הַיּוֹם לַמְּסִבָּה הַגְּדוֹלָה.`,
-    (w) => `${w} נֶהֱדָרִים מְסַפְּרִים סִפּוּרִים מַצְחִיקִים בַּכִּתָּה.`,
-    (w) => `${w} מְיֻחָדִים הוֹפְכִים אֶת הַיּוֹם לְשָׂמֵחַ.`,
-    (w) => `${w} אֲהוּבִים מַזְכִּירִים לָנוּ רְגָעִים נִפְלָאִים.`,
-  ],
-  suf_ot: [
-    (w) => `${w} יָפוֹת מְסֻדָּרוֹת יָפֶה בַּכִּתָּה שֶׁלָּנוּ.`,
-    (w) => `${w} חֲדָשׁוֹת הִגִּיעוּ הַשָּׁבוּעַ לְבֵית הַסֵּפֶר.`,
-    (w) => `${w} מְעַנְיְנוֹת מְלַמְּדוֹת אוֹתָנוּ דְּבָרִים חֲדָשִׁים.`,
-    (w) => `${w} צִבְעוֹנִיּוֹת מְקַשְּׁטוֹת אֶת הַקִּיר הַגָּדוֹל.`,
-    (w) => `${w} רַבּוֹת עוֹזְרוֹת לָנוּ לִלְמֹד בְּהֲנָאָה.`,
-  ],
-  pre_be: [
-    (w) => `${w} שֶׁלָּנוּ שׁוֹמְעִים צְחוֹק וְשִׁירָה בַּבֹּקֶר.`,
-    (w) => `${w} הַגָּדוֹל מְשַׂחֲקִים כָּל הַיְּלָדִים יַחַד.`,
-    (w) => `${w} הַזֶּה תָּמִיד נָעִים לָשֶׁבֶת וְלִקְרוֹא.`,
-    (w) => `${w} יֵשׁ הַרְבֵּה חֲבֵרִים טוֹבִים וּשְׂמֵחִים.`,
-    (w) => `${w} פָּגַשְׁנוּ הַיּוֹם אֶת הַמּוֹרָה הָאֲהוּבָה.`,
-  ],
-  pre_le_inf: [
-    (w) => `${w} בְּקוֹל רָם עוֹזֵר לְשַׁפֵּר הַשֶּׁטֶף.`,
-    (w) => `${w} בְּכָל עֶרֶב עִם הַמִּשְׁפָּחָה זֶה כֵּיף.`,
-    (w) => `${w} לְאַט וּבְבֵירוּר עוֹזֵר לָנוּ לְהַצְלִיחַ.`,
-    (w) => `${w} יַחַד עִם חָבֵר טוֹב זֶה מְהַנֶּה.`,
-    (w) => `${w} בְּהַתְמָדָה הוֹפֵךְ כָּל מְשִׂימָה לְקַלָּה.`,
-  ],
-  pre_le_dir: [
-    (w) => `${w} הַקָּרוֹב הָלַכְנוּ הַיּוֹם בְּשִׂמְחָה רַבָּה.`,
-    (w) => `${w} הִגַּעְנוּ מֻקְדָּם בַּבֹּקֶר עִם הַכִּתָּה.`,
-    (w) => `${w} הֵבֵאנוּ סֵפֶר חָדָשׁ וּמְרַתֵּק לִקְרִיאָה.`,
-    (w) => `${w} יָצָאנוּ יַחַד לְטִיּוּל קָצָר וְשָׂמֵחַ.`,
-  ],
-  pre_ha: [
-    (w) => `${w} הַזֶּה מוֹפִיעַ בַּסִּפּוּר הָאָהוּב עָלֵינוּ.`,
-    (w) => `${w} שֶׁלָּנוּ מְחַכֶּה לָנוּ בְּכָל יוֹם חָדָשׁ.`,
-    (w) => `${w} הַגָּדוֹל מַפְתִּיעַ אֶת כָּל הַכִּתָּה בַּבֹּקֶר.`,
-    (w) => `${w} הַיָּפֶה גּוֹרֵם לְכֻלָּנוּ לְחַיֵּךְ בְּשִׂמְחָה.`,
-    (w) => `${w} שֶׁרָאִינוּ הַיּוֹם הָיָה מְיֻחָד וּמְעַנְיֵן.`,
-  ],
-  pre_ve: [
-    (w) => `${w} הִמְשִׁיכוּ יַחַד בַּדֶּרֶךְ עַד הַסּוֹף.`,
-    (w) => `${w} חִיְּכוּ בְּשִׂמְחָה כְּשֶׁסִּיְּמוּ אֶת הַסִּפּוּר.`,
-    (w) => `${w} גִּלּוּ הַיּוֹם מַשֶּׁהוּ חָדָשׁ וּמַפְתִּיעַ.`,
-    (w) => `${w} שָׂמְחוּ מְאֹד עַל הַהַצְלָחָה הַגְּדוֹלָה.`,
-  ],
-  pre_mi: [
-    (w) => `${w} בְּכָל יוֹם בְּסַקְרָנוּת וּבְשִׂמְחָה רַבָּה.`,
-    (w) => `${w} אֶת הַסִּפּוּר הֶחָדָשׁ לְכָל הַחֲבֵרִים.`,
-    (w) => `${w} עִם חִיּוּךְ גָּדוֹל בְּאֶמְצַע הַשִּׁעוּר.`,
-    (w) => `${w} בְּשֶׁקֶט וּבְרִכּוּז לְיַד הַשֻּׁלְחָן בַּכִּתָּה.`,
-  ],
-  pre_hit: [
-    (w) => `${w} הַיֶּלֶד מֻקְדָּם בַּבֹּקֶר לִפְנֵי הַלִּמּוּדִים.`,
-    (w) => `${w} הַשִּׁעוּר הַיּוֹם בְּסִפּוּר מְעַנְיֵן וְשָׂמֵחַ.`,
-    (w) => `${w} הֶחָבֵר שֶׁלָּנוּ בִּמְהִירוּת וּבְרִכּוּז רַב.`,
-    (w) => `${w} כָּל תַּלְמִיד בַּכִּתָּה צַעַד אַחַר צַעַד.`,
-  ],
-  suf_ah: [
-    (w) => `${w} חַמָּה וְאוֹהֶבֶת מְחַזֶּקֶת אוֹתָנוּ תָּמִיד.`,
-    (w) => `${w} נֶהֱדֶרֶת מְחַכָּה לָנוּ בְּסוֹף הַשָּׁבוּעַ.`,
-    (w) => `${w} טוֹבָה עוֹזֶרֶת לְכָל אֶחָד לְהִתְקַדֵּם.`,
-    (w) => `${w} שְׂמֵחָה מְמַלֵּאת אֶת הַבַּיִת בְּאוֹר גָּדוֹל.`,
-    (w) => `${w} מְיֻחֶדֶת מְסַפֶּרֶת סִפּוּרִים יָפִים בָּעֶרֶב.`,
-  ],
-  suf_ut: [
-    (w) => `${w} אֲמִתִּית חֲשׁוּבָה לְכֻלָּנוּ בְּכָל יוֹם.`,
-    (w) => `${w} טוֹבָה בּוֹנָה לֵב שָׂמֵחַ וּבָטוּחַ.`,
-    (w) => `${w} מְיֻחֶדֶת עוֹזֶרֶת לָנוּ לִצְמֹחַ יַחַד.`,
-    (w) => `${w} נִפְלָאָה מְלַוָּה אוֹתָנוּ בְּבֵית הַסֵּפֶר.`,
-  ],
-  suf_ti: [
-    (w) => `${w} הַיּוֹם בַּבֹּקֶר עִם חִיּוּךְ גָּדוֹל.`,
-    (w) => `${w} אֶתְמוֹל בָּעֶרֶב יַחַד עִם הַמִּשְׁפָּחָה.`,
-    (w) => `${w} הַשָּׁבוּעַ בַּכִּתָּה וְהִרְגַּשְׁתִּי גַּאֲוָה רַבָּה.`,
-    (w) => `${w} בְּרִכּוּז וּבְסַבְלָנוּת עַד שֶׁהִצְלַחְתִּי.`,
-  ],
-  suf_nu: [
-    (w) => `${w} יַחַד בַּכִּתָּה עִם כָּל הַחֲבֵרִים.`,
-    (w) => `${w} הַיּוֹם בַּבֹּקֶר בְּהֲנָאָה וּבְשִׂמְחָה רַבָּה.`,
-    (w) => `${w} בָּעֶרֶב בַּבַּיִת וְגִלִּינוּ דְּבָרִים חֲדָשִׁים.`,
-    (w) => `${w} בְּשִׁתּוּף פְּעֻלָּה וְהִצְלַחְנוּ מְאֹד.`,
-  ],
-  suf_u: [
-    (w) => `${w} הַיְּלָדִים בְּקוֹל רָם בְּאֶמְצַע הַחָצֵר.`,
-    (w) => `${w} כָּל הַחֲבֵרִים יַחַד בְּשִׂמְחָה גְּדוֹלָה.`,
-    (w) => `${w} הַתַּלְמִידִים בַּכִּתָּה כְּשֶׁשָּׁמְעוּ אֶת הַסִּפּוּר.`,
-    (w) => `${w} כֻּלָּם יַחַד בְּבֹקֶר אֲבִיבִי וְנָעִים.`,
-  ],
-  general: [
-    (w) => `${w} מוֹפִיעַ בַּסִּפּוּר הֶחָדָשׁ שֶׁקָּרָאנוּ הַיּוֹם.`,
-    (w) => `${w} שָׁמַעְנוּ הַבֹּקֶר בַּכִּתָּה עִם הַמּוֹרָה.`,
-    (w) => `${w} קָרָאנוּ בְּקוֹל בָּרוּר וְשׁוֹטֵף בַּבַּיִת.`,
-    (w) => `${w} לָמַדְנוּ הַשָּׁבוּעַ יַחַד עִם הַחֲבֵרִים.`,
-    (w) => `${w} מַזְכִּיר לָנוּ סִפּוּר יָפֶה וּמַפְתִּיעַ.`,
-    (w) => `${w} פָּגַשְׁנוּ בָּעַמּוּד הָרִאשׁוֹן שֶׁל הַסֵּפֶר.`,
-  ],
-};
-
-function templatePoolFor(info) {
-  if (info.suffix?.id === 'suf_im') return PYRAMID_TEMPLATES.suf_im;
-  if (info.suffix?.id === 'suf_ot') return PYRAMID_TEMPLATES.suf_ot;
-  if (info.suffix?.id === 'suf_ut') return PYRAMID_TEMPLATES.suf_ut;
-  if (info.suffix?.id === 'suf_ti') return PYRAMID_TEMPLATES.suf_ti;
-  if (info.suffix?.id === 'suf_nu') return PYRAMID_TEMPLATES.suf_nu;
-  if (info.suffix?.id === 'suf_u') return PYRAMID_TEMPLATES.suf_u;
-  if (info.prefix?.id === 'pre_be') return PYRAMID_TEMPLATES.pre_be;
-  if (info.prefix?.id === 'pre_le') {
-    return /\u05B4|\u05B0/.test(info.clusters[0]?.text || '') ? PYRAMID_TEMPLATES.pre_le_inf : PYRAMID_TEMPLATES.pre_le_dir;
-  }
-  if (info.prefix?.id === 'pre_hit') return PYRAMID_TEMPLATES.pre_hit;
-  if (info.prefix?.id === 'pre_mi') return PYRAMID_TEMPLATES.pre_mi;
-  if (info.prefix?.id === 'pre_ve' || info.prefix?.id === 'pre_ve_ha') return PYRAMID_TEMPLATES.pre_ve;
-  if (info.prefix?.id === 'pre_ha') return PYRAMID_TEMPLATES.pre_ha;
-  if (info.suffix?.id === 'suf_ah') return PYRAMID_TEMPLATES.suf_ah;
-  return PYRAMID_TEMPLATES.general;
-}
-
-/** Picks a varied vocalized sentence that ALWAYS begins with the target word (avoiding already-used sentences). */
-export function generatePyramidSentence(word, { exclude = new Set(), rng = Math.random } = {}) {
-  const info = analyzeWord(word);
-  const pool = templatePoolFor(info).map((fn) => fn(info.word));
-  const fresh = pool.filter((s) => !exclude.has(s));
-  const list = fresh.length ? fresh : pool;
-  return list[Math.floor(rng() * list.length)];
-}
-
-/**
- * Builds a progressive Pyramid Sentence where:
- * - The target word is ALWAYS the VERY FIRST word of the sentence (and of every line!)
- * - Every line strictly adds ONE word after the previous line (1 word -> 2 words -> 3 words -> ... -> full sentence)
- * - Uses a teacher-provided / text sentence ONLY when it naturally starts at the target word with >= 4 words;
- *   otherwise generates a fresh, varied vocalized sentence starting with the target word!
- */
-export function buildPyramidExercise(entry, {
-  pool = [], difficulty = 'normal', rng = Math.random, excludeSentences = new Set(), forceFresh = false,
-} = {}) {
-  const info = analyzeWord(entry.word, {
-    customSyllables: entry.syllables,
-    focusCluster: entry.focus_cluster,
-    teacherTip: entry.teacher_tip,
-  });
-
-  // Check if context_sentence yields a clean 4-7 word clause STARTING with the target word.
-  let chosenWords = null;
-  let fromText = false;
-  const ctx = !forceFresh ? String(entry.context_sentence || '').trim() : '';
-  if (ctx) {
-    const tokens = tokenizeText(ctx).filter((t) => t.word).map((t) => t.text);
-    const pos = tokens.findIndex((t) => stripNikud(cleanHebrewWord(t)) === info.plain);
-    // Only use context_sentence if target word is at the start OR leaves >= 4 words after it cleanly.
-    if (pos !== -1 && !excludeSentences.has(tokens.slice(pos, pos + 6).join(' '))) {
-      const tail = tokens.slice(pos, pos + 6);
-      if (tail.length >= 4) {
-        chosenWords = tail;
-        fromText = true;
-      }
-    }
-  }
-
-  if (!chosenWords) {
-    const generated = generatePyramidSentence(info.word, { exclude: excludeSentences, rng });
-    excludeSentences.add(generated);
-    chosenWords = tokenizeText(generated).filter((t) => t.word).map((t) => t.text);
-  } else {
-    excludeSentences.add(chosenWords.join(' '));
-  }
-
-  // Strictly +1 word per row, always starting from index 0 (the target word!).
-  const maxLines = Math.min(chosenWords.length, 6);
-  const words = chosenWords.slice(0, maxLines);
-  const lines = words.map((_, i) => ({
-    tokens: words.slice(0, i + 1).map((text, ti) => ({
-      text,
-      isTarget: ti === 0,
-    })),
-    text: words.slice(0, i + 1).join(' '),
-  }));
-
-  const clozeSentence = ['________', ...words.slice(1)].join(' ');
-  const options = generateLookalikes(info.word, pool, { difficulty, rng });
-
-  return {
-    wordId: entry.id,
-    word: info.word,
-    sentence: words.join(' '),
-    fromText,
-    rule: info.primaryRule,
-    lines,
-    cloze: {
-      sentence: clozeSentence,
-      answer: info.word,
-      options,
-    },
-  };
 }
 
 // ---------- Rapid Fluency Grid (לוח קריאה חוזרת מהירה / שיום מהיר) ----------

@@ -592,7 +592,6 @@ body.family .topbar { position: static; }
 }
 .pw-game-tile:hover { transform: translateY(-2px); box-shadow: 0 8px 18px -12px rgba(120, 72, 0, .45); }
 .pw-game-cards { border-color: #fde68a; background: #fffdf5; }
-.pw-game-pyramid { border-color: #6ee7b7; background: #ecfdf5; }
 .pw-game-builder { border-color: #99f6e4; background: #f0fdfa; }
 .pw-game-patterns { border-color: #e9d5ff; background: #faf5ff; }
 .pw-game-flash { border-color: #fed7aa; background: #fff7ed; }
@@ -630,28 +629,33 @@ body.family .topbar { position: static; }
   background: #f1f5f9; color: var(--pw-ink); padding: .22rem .7rem; border-radius: 999px;
 }
 
-/* Pyramid Sentences: RTL right-aligned so the target word anchors the exact same column on every row */
-.pw-pyramid {
-  display: grid; gap: .5rem; justify-items: start; padding: .95rem 1.1rem;
-  background: #fff; border: 1px solid #e7dcc8; border-radius: 18px;
+/* Visual Affix Analogy Board & clean card extras */
+.pw-card-extras { display: grid; gap: .55rem; padding-top: .4rem; border-top: 1px dashed var(--line); }
+.pw-related-center { justify-content: center; }
+.pw-related-chip { cursor: pointer; }
+.pw-word-sm {
+  font-family: var(--pw-serif); font-size: clamp(2rem, 5.5vw, 2.7rem); font-weight: 700;
+  line-height: 1.55; color: var(--pw-ink);
 }
-.pw-pyr-line {
-  font-family: var(--pw-serif); font-size: clamp(1.55rem, 4.6vw, 2.25rem); font-weight: 600;
-  line-height: 1.7; text-align: start; padding: .22rem .75rem; border-radius: 14px;
-  color: var(--pw-ink); transition: background .2s, transform .2s;
+.pw-analogy-board {
+  display: grid; gap: .75rem; justify-items: center; padding: .95rem 1rem;
+  background: #fff; border: 1.5px solid #e7dcc8; border-radius: 18px;
 }
-.pw-pyr-line.done { opacity: .6; }
-.pw-pyr-line.current {
-  background: #fffbeb; border: 2px solid #f59e0b; box-shadow: 0 6px 16px -12px rgba(217, 119, 6, .55);
+.pw-analogy-row {
+  display: flex; align-items: center; justify-content: center; gap: .75rem; flex-wrap: wrap;
 }
-.pw-pyr-target {
-  color: var(--pw-prefix); background: var(--pw-prefix-soft);
-  padding: 0 .22em; border-radius: 8px; font-weight: 800;
+.pw-analogy-row.example {
+  padding: .35rem .95rem; border-radius: 14px; background: #f8fafc; border: 1px solid #e2e8f0;
 }
-.pw-cloze-box {
-  font-family: var(--pw-serif); font-size: clamp(1.6rem, 4.8vw, 2.2rem); font-weight: 700;
-  line-height: 1.8; text-align: center; padding: .9rem 1rem;
-  background: #fff; border: 2px dashed #cbd5e1; border-radius: 18px; color: var(--pw-ink);
+.pw-analogy-word {
+  font-family: var(--pw-serif); font-size: clamp(2rem, 5.5vw, 2.7rem); font-weight: 700;
+  line-height: 1.55; color: var(--pw-ink);
+}
+.pw-analogy-arrow { font-size: 1.7rem; font-weight: 800; color: var(--brand-dark); }
+.pw-analogy-blank {
+  display: inline-grid; place-items: center; min-width: 5.5rem; min-height: 3.4rem;
+  border-radius: 14px; border: 2.5px dashed var(--brand); background: #fffbeb;
+  color: var(--brand-dark); font-size: 1.8rem; font-weight: 800;
 }
 .pw-tile.distractor-out { opacity: .25; text-decoration: line-through; }
 

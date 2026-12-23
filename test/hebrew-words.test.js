@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  cleanHebrewWord, extractMarkedWords, extractSentenceForWord, segmentSyllables, detectAffixes, analyzeWord,
+  cleanHebrewWord, extractMarkedWords, segmentSyllables, detectAffixes, analyzeWord,
   rankForPoints, buildWordPuzzles, buildPatternQuestions, generateLookalikes,
-  buildPyramidExercise, buildFluencyGrid, generateDistractorSyllables,
+  buildFluencyGrid, generateDistractorSyllables,
 } from '../public/hebrew-words.js';
 
 const TEXT = 'יוֹם אֶחָד דִּבֵּר הַיֶּלֶד עִם כָּל־הַחֲבֵרִים שֶׁלּוֹ בַּגַּן,\nוְכֻלָּם צָחֲקוּ – מְאֹד!';
@@ -113,43 +113,18 @@ test('game generators produce hardened puzzles with distractors, active affix ta
 
   const questions = buildPatternQuestions(words, { difficulty: 'challenge', rng });
   assert.equal(questions.length, 3);
-  assert.ok(questions.some((q) => q.kind === 'apply'));
+  assert.ok(questions.some((q) => q.kind === 'analogy' && q.analogy.exFrom && q.analogy.exTo && q.analogy.targetFrom));
   for (const q of questions) {
     assert.ok(q.options.includes(q.answer));
     assert.equal(new Set(q.options).size, q.options.length);
+    // Keep prompts short & readable for struggling readers (no long grammar lectures).
+    assert.ok(q.prompt.length <= 45);
   }
 
   const lookalikes = generateLookalikes('הַחֲבֵרִים', words.map((w) => w.word), { difficulty: 'challenge', rng });
   assert.equal(lookalikes.length, 4);
   assert.ok(lookalikes.includes('הַחֲבֵרִים'));
   assert.equal(new Set(lookalikes).size, 4);
-});
-
-test('pyramid sentences always start with the target word, add strictly 1 word per line, and vary sentences', () => {
-  const sentence = extractSentenceForWord(TEXT, 6);
-  assert.ok(sentence.includes('הַחֲבֵרִים'));
-  assert.ok(sentence.includes('בַּגַּן'));
-
-  const used = new Set();
-  const ex1 = buildPyramidExercise({ id: 1, word: 'הַחֲבֵרִים', context_sentence: sentence }, { rng: () => 0.2, excludeSentences: used });
-  const ex2 = buildPyramidExercise({ id: 1, word: 'הַחֲבֵרִים', context_sentence: sentence }, { rng: () => 0.2, excludeSentences: used, forceFresh: true });
-  const ex3 = buildPyramidExercise({ id: 1, word: 'הַחֲבֵרִים' }, { rng: () => 0.2, excludeSentences: used });
-
-  // Every generated sentence must be distinct when excludeSentences is tracked.
-  assert.notEqual(ex1.sentence, ex2.sentence);
-  assert.notEqual(ex2.sentence, ex3.sentence);
-
-  for (const ex of [ex1, ex2, ex3]) {
-    assert.ok(ex.lines.length >= 4 && ex.lines.length <= 6);
-    ex.lines.forEach((line, i) => {
-      assert.equal(line.tokens.length, i + 1);
-      assert.equal(line.tokens[0].isTarget, true);
-      if (i > 0) assert.ok(line.text.startsWith(ex.lines[i - 1].text + ' '));
-    });
-    assert.ok(ex.cloze.sentence.startsWith('________ '));
-    assert.ok(ex.cloze.options.includes('הַחֲבֵרִים'));
-    assert.equal(new Set(ex.cloze.options).size, 4);
-  }
 });
 
 test('fluency grid builds 12 normal / 15 challenge cells with transfer words and no consecutive duplicates', () => {

@@ -1460,8 +1460,7 @@ function studentPracticeSection(st, readings, practice, { onOpenPicker, onStartP
           h('span', { class: 'pw-staff-word-text', dir: 'rtl' }, w.word),
           starsBar(w.mastery),
           w.status === 'mastered' ? h('span', { class: 'badge ok' }, 'נלמד') : null),
-        h('div', { class: 'small muted' }, `${info.syllables.join(' · ')} · ${info.primaryRule.label}`),
-        w.context_sentence ? h('div', { class: 'small muted', dir: 'rtl' }, `🔺 ${w.context_sentence}`) : null,
+        h('div', { class: 'small muted' }, info.syllables.join(' · ')),
         w.teacher_tip ? h('div', { class: 'small pw-staff-tip' }, `📝 ${w.teacher_tip}`) : null,
         h('div', { class: 'small muted' }, w.practice_count ? `תורגל ${w.practice_count} פעמים` : 'עוד לא תורגל')),
       h('div', { class: 'row' },
@@ -1497,7 +1496,7 @@ function studentPracticeSection(st, readings, practice, { onOpenPicker, onStartP
       h('div', { class: 'pw-staff-games' },
         GAME_META.map((gm) => h('button', {
           type: 'button',
-          class: `pw-staff-game-btn${gm.key === 'pyramid' || gm.key === 'fluency_grid' ? ' highlight' : ''}`,
+          class: `pw-staff-game-btn${gm.key === 'fluency_grid' || gm.key === 'flash' ? ' highlight' : ''}`,
           onclick: () => onStartPractice(gm.key, staffDifficulty),
         }, `${gm.icon} ${gm.title}`))));
   };
@@ -1507,7 +1506,7 @@ function studentPracticeSection(st, readings, practice, { onOpenPicker, onStartP
     h('div', { class: 'row spread' },
       h('div', {},
         h('h2', {}, '✨ מילים לאימון אישי'),
-        h('p', { class: 'muted small' }, 'בוחרים 3–5 מילים מאתגרות מבדיקת קריאה ושולחים לכרטיס התלמיד/ה עם כרטיסיות מנוקדות, משפטי פירמידה, משחקי מוספיות ולוח שטף מהיר.')),
+        h('p', { class: 'muted small' }, 'בוחרים 3–5 מילים מאתגרות מבדיקת קריאה ושולחים לכרטיס התלמיד/ה עם כרטיסיות מנוקדות, בנאי מילים, מוספיות, קריאת בזק ולוח שטף מהיר.')),
       h('div', { class: 'row' },
         h('button', { class: 'primary', onclick: () => onOpenPicker(null, null) }, '+ בחירת מילים לאימון'))),
     launcher,
@@ -1517,7 +1516,6 @@ function studentPracticeSection(st, readings, practice, { onOpenPicker, onStartP
         `${stats.sessions} סבבי תרגול הושלמו`,
         stats.last_played_on && `אימון אחרון: ${fmtDate(stats.last_played_on)}`,
         stats.best_grid_ms && `⏱️ שיא לוח שטף: ${(stats.best_grid_ms / 1000).toFixed(1)} שנ׳`,
-        stats.best_pyramid_ms && `🔺 שיא פירמידה: ${(stats.best_pyramid_ms / 1000).toFixed(1)} שנ׳`,
       ].filter(Boolean).join(' · '))) : null,
     active.length
       ? h('div', { class: 'pw-staff-list' }, active.map(wordRow))
