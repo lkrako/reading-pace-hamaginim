@@ -200,109 +200,81 @@ export function practiceStationCard({ student, practice, onStart, showRank = tru
 
   if (!activeWords.length && !masteredWords.length && !pyramidSentences.length) return null;
 
-  let difficulty = 'normal';
-  const section = h('section', { class: 'fam-card pw-station' });
+  const games = availableGamesFor(activeWords, pyramidSentences);
+  const section = h('section', { class: 'fam-card pw-station pw-compact-card' });
 
-  function render() {
-    const isChallenge = difficulty === 'challenge';
-    const games = availableGamesFor(activeWords, pyramidSentences);
-    section.classList.toggle('is-challenge', isChallenge);
+  const headerPill = activeWords.length
+    ? `${activeWords.length} מילים פעילות`
+    : pyramidSentences.length ? 'פירמידה מהטקסט' : `${masteredWords.length} הושלמו`;
 
-    const diffToggle = games.length ? h('div', { class: 'pw-diff-bar' },
-      h('span', { class: 'small muted' }, 'רמת קושי:'),
-      h('div', { class: 'pw-diff-switch', role: 'radiogroup', 'aria-label': 'רמת קושי' },
-        h('button', {
-          type: 'button', role: 'radio', 'aria-checked': String(!isChallenge),
-          class: !isChallenge ? 'on' : '',
-          onclick: () => { difficulty = 'normal'; render(); },
-        }, 'רגיל'),
-        h('button', {
-          type: 'button', role: 'radio', 'aria-checked': String(isChallenge),
-          class: isChallenge ? 'on challenge' : 'challenge',
-          onclick: () => { difficulty = 'challenge'; render(); },
-        }, 'מאתגר ×2')),
-    ) : null;
+  const previewWords = activeWords.slice(0, 5);
+  const extraWords = activeWords.length - previewWords.length;
 
-    const deck = activeWords.length ? h('div', { class: 'pw-deck', dir: 'rtl' },
-      activeWords.map((w) => h('button', {
-        type: 'button',
-        class: `pw-word-pill${w.mastery >= 3 ? ' is-mastered' : ''}`,
-        onclick: () => onStart('builder', w.id, difficulty),
-      },
-      h('span', { class: 'pw-word-pill-text' }, w.word),
-      starsBar(w.mastery)))) : null;
+  const deck = previewWords.length ? h('div', { class: 'pw-deck pw-deck-compact', dir: 'rtl' },
+    previewWords.map((w) => h('button', {
+      type: 'button',
+      class: `pw-word-pill${w.mastery >= 3 ? ' is-mastered' : ''}`,
+      onclick: () => onStart('builder', w.id, 'normal'),
+    },
+    h('span', { class: 'pw-word-pill-text' }, w.word),
+    starsBar(w.mastery))),
+    extraWords > 0 ? h('button', {
+      type: 'button',
+      class: 'pw-more-chip',
+      onclick: () => onStart('hub', null, 'normal'),
+    }, `+${extraWords} נוספות`) : null) : null;
 
-    const gamesGrid = games.length ? h('div', { class: 'pw-games-grid' },
-      games.map((gm) => {
-        const mult = isChallenge && gm.scales ? 2 : 1;
-        const pts = gm.reward * mult;
-        const recText = gm.key === 'fluency_grid' && stats.best_grid_ms
-          ? `שיא אישי: ${fmtSec(stats.best_grid_ms)}`
-          : gm.key === 'pyramid' && stats.best_pyramid_ms
-            ? `שיא אישי: ${fmtSec(stats.best_pyramid_ms)}`
-            : null;
-        return h('button', {
-          type: 'button',
-          class: ['pw-game-tile', gm.tone, `pw-game-${gm.key}`, isChallenge && gm.scales ? 'challenge' : ''].filter(Boolean).join(' '),
-          onclick: () => onStart(gm.key, null, difficulty),
-        },
-        h('div', { class: 'pw-game-band' },
-          h('span', { class: 'pw-game-ic', 'aria-hidden': 'true' }, gameSvgIcon(gm.key, 24)),
-          h('span', { class: 'pw-game-reward' }, `+${pts} נק׳${mult === 2 ? ' · ×2' : ''}`)),
-        h('span', { class: 'pw-game-body' },
-          h('strong', {}, gm.title),
-          h('span', { class: 'pw-game-sub' }, gm.sub),
-          recText ? h('span', { class: 'pw-game-rec' }, recText) : null));
-      })) : null;
+  const gameChips = games.length ? h('div', { class: 'pw-preview-icons', 'aria-hidden': 'true' },
+    games.slice(0, 4).map((gm) => h('span', { class: `pw-mini-ic ${gm.tone}` }, gameSvgIcon(gm.key, 16))),
+    games.length > 4 ? h('span', { class: 'pw-mini-more' }, `+${games.length - 4}`) : null) : null;
 
-    const recordsLine = (stats.best_grid_ms || stats.best_pyramid_ms) ? h('div', { class: 'pw-records small' },
-      stats.best_grid_ms ? h('span', { class: 'pw-rec-pill' }, `שיא לוח שטף: ${fmtSec(stats.best_grid_ms)}`) : null,
-      stats.best_pyramid_ms ? h('span', { class: 'pw-rec-pill pw-rec-pyr' }, `שיא פירמידה: ${fmtSec(stats.best_pyramid_ms)}`) : null) : null;
+  const recordsLine = (stats.best_grid_ms || stats.best_pyramid_ms) ? h('div', { class: 'pw-records small' },
+    stats.best_grid_ms ? h('span', { class: 'pw-rec-pill' }, `שיא לוח שטף: ${fmtSec(stats.best_grid_ms)}`) : null,
+    stats.best_pyramid_ms ? h('span', { class: 'pw-rec-pill pw-rec-pyr' }, `שיא פירמידה: ${fmtSec(stats.best_pyramid_ms)}`) : null) : null;
 
-    const masteredShelf = masteredWords.length ? h('details', { class: 'pw-mastered-shelf' },
-      h('summary', {}, `🏆 מילים ש${student.first_name} כבר ${g(student, 'שלט', 'שלטה', 'שלט/ה')} בהן (${masteredWords.length})`),
-      h('div', { class: 'pw-deck', dir: 'rtl' }, masteredWords.map((w) => h('span', { class: 'pw-word-pill is-mastered static' },
-        h('span', { class: 'pw-word-pill-text' }, w.word), starsBar(3))))) : null;
+  const enterBtn = games.length ? h('button', {
+    type: 'button',
+    class: 'pw-enter-bar',
+    onclick: () => onStart('hub', null, 'normal'),
+  },
+  h('span', { class: 'pw-enter-main' },
+    gameChips,
+    h('span', { class: 'pw-enter-text' },
+      h('strong', {}, `כניסה לאולפן המשחקים (${games.length} משחקים)`),
+      h('span', { class: 'small muted' }, masteredWords.length
+        ? `בחירת משחק ורמת קושי · ${masteredWords.length} מילים כבר בשליטה`
+        : 'בחירת משחק, רמת מאתגר ×2 ומעקב שיאים'))),
+  h('span', { class: 'pw-enter-arrow', 'aria-hidden': 'true' }, '←')) : null;
 
-    const headerPill = activeWords.length
-      ? `${activeWords.length} מילים פעילות`
-      : pyramidSentences.length ? 'פירמידה מהטקסט' : null;
+  mount(section,
+    h('div', { class: 'row spread' },
+      h('h2', {}, 'אולפן המשחקים והמילים'),
+      h('span', { class: 'pill' }, headerPill)),
+    showRank ? rankBanner(stats.points, student.gender) : null,
+    recordsLine,
+    deck,
+    enterBtn || h('p', { class: 'muted small' }, 'כל המילים מהסבב האחרון הושלמו! כל הכבוד 🏆'));
 
-    mount(section,
-      h('div', { class: 'row spread' },
-        h('h2', {}, 'אולפן המשחקים והמילים'),
-        headerPill ? h('span', { class: 'pill' }, headerPill) : null),
-      showRank ? rankBanner(stats.points, student.gender) : null,
-      recordsLine,
-      games.length ? [
-        h('p', { class: 'muted small pw-intro' },
-          activeWords.length
-            ? `המילים והמשפטים שנבחרו עבור ${student.first_name}. בוחרים מילה או משחק ומתחילים לתרגל.`
-            : 'מוכן לתרגול! קוראים את המשפט המרכזי מהטקסט בפירמידה ואוספים נקודות.'),
-        diffToggle,
-        deck,
-        gamesGrid,
-      ] : h('p', { class: 'muted small' }, 'כל המילים מהסבב האחרון הושלמו! כל הכבוד 🏆'),
-      masteredShelf);
-  }
-  render();
   return section;
 }
 
 // ---------- Interactive Practice Studio Modal ----------
 
 export function openPracticeStudio({
-  student, practice, initialGame = 'builder', initialWordId = null, difficulty = 'normal',
+  student, practice, initialGame = 'hub', initialWordId = null, difficulty = 'normal',
   submitPractice, onUpdated, openModal, closeModal, toast,
 }) {
-  const activeWords = (practice?.words || []).filter((w) => w.status === 'active');
+  const words = practice?.words || [];
+  const activeWords = words.filter((w) => w.status === 'active');
+  const masteredWords = words.filter((w) => w.status === 'mastered');
   const pyramidSentences = practice?.pyramid_sentences || [];
+  const stats = practice?.stats || { points: 0, sessions: 0 };
   const games = availableGamesFor(activeWords, pyramidSentences);
   if (!games.length) {
     toast('אין כרגע מילים או משפט פירמידה פעילים לאימון');
     return;
   }
-  const prevPoints = practice?.stats?.points || 0;
+  const prevPoints = stats.points || 0;
   let currentDifficulty = difficulty === 'challenge' ? 'challenge' : 'normal';
   const isChallenge = () => currentDifficulty === 'challenge';
   let activeTimer = null;
@@ -321,9 +293,83 @@ export function openPracticeStudio({
     modalEl.addEventListener('close', clearTimers, { once: true });
   }
 
+  function renderHub() {
+    clearTimers();
+    root.classList.toggle('is-challenge', isChallenge());
+
+    const diffSwitch = h('div', { class: 'pw-diff-switch pw-diff-compact', role: 'radiogroup', 'aria-label': 'רמת קושי' },
+      h('button', {
+        type: 'button', role: 'radio', 'aria-checked': String(!isChallenge()),
+        class: !isChallenge() ? 'on' : '',
+        onclick: () => { if (isChallenge()) { currentDifficulty = 'normal'; playGameTone('tap'); renderHub(); } },
+      }, 'רגיל'),
+      h('button', {
+        type: 'button', role: 'radio', 'aria-checked': String(isChallenge()),
+        class: isChallenge() ? 'on challenge' : 'challenge',
+        onclick: () => { if (!isChallenge()) { currentDifficulty = 'challenge'; playGameTone('tap'); renderHub(); } },
+      }, 'מאתגר ×2'));
+
+    const deck = activeWords.length ? h('div', { class: 'pw-deck', dir: 'rtl' },
+      activeWords.map((w) => h('button', {
+        type: 'button',
+        class: `pw-word-pill${w.mastery >= 3 ? ' is-mastered' : ''}`,
+        onclick: () => { playGameTone('tap'); launch('builder', w.id); },
+      },
+      h('span', { class: 'pw-word-pill-text' }, w.word),
+      starsBar(w.mastery)))) : null;
+
+    const gamesGrid = h('div', { class: 'pw-games-grid' },
+      games.map((gm) => {
+        const mult = isChallenge() && gm.scales ? 2 : 1;
+        const pts = gm.reward * mult;
+        const recText = gm.key === 'fluency_grid' && stats.best_grid_ms
+          ? `שיא אישי: ${fmtSec(stats.best_grid_ms)}`
+          : gm.key === 'pyramid' && stats.best_pyramid_ms
+            ? `שיא אישי: ${fmtSec(stats.best_pyramid_ms)}`
+            : null;
+        return h('button', {
+          type: 'button',
+          class: ['pw-game-tile', gm.tone, `pw-game-${gm.key}`, isChallenge() && gm.scales ? 'challenge' : ''].filter(Boolean).join(' '),
+          onclick: () => { playGameTone('tap'); launch(gm.key); },
+        },
+        h('div', { class: 'pw-game-band' },
+          h('span', { class: 'pw-game-ic', 'aria-hidden': 'true' }, gameSvgIcon(gm.key, 24)),
+          h('span', { class: 'pw-game-reward' }, `+${pts} נק׳${mult === 2 ? ' · ×2' : ''}`)),
+        h('span', { class: 'pw-game-body' },
+          h('strong', {}, gm.title),
+          h('span', { class: 'pw-game-sub' }, gm.sub),
+          recText ? h('span', { class: 'pw-game-rec' }, recText) : null));
+      }));
+
+    const masteredShelf = masteredWords.length ? h('details', { class: 'pw-mastered-shelf' },
+      h('summary', {}, `🏆 מילים ש${student.first_name} כבר ${g(student, 'שלט', 'שלטה', 'שלט/ה')} בהן (${masteredWords.length})`),
+      h('div', { class: 'pw-deck', dir: 'rtl' }, masteredWords.map((w) => h('span', { class: 'pw-word-pill is-mastered static' },
+        h('span', { class: 'pw-word-pill-text' }, w.word), starsBar(3))))) : null;
+
+    mount(root,
+      h('div', { class: 'pw-studio-head pw-stage-banner' },
+        h('div', { class: 'pw-studio-bar' },
+          h('div', { class: 'pw-studio-title' },
+            h('span', { class: 'pw-stage-ic', 'aria-hidden': 'true' }, gameSvgIcon('builder', 20)),
+            h('strong', {}, `אולפן המשחקים של ${student.first_name}`)),
+          h('div', { class: 'pw-studio-actions' },
+            diffSwitch,
+            h('span', { class: 'pw-live-pts' }, `⭐ ${prevPoints} נק׳`),
+            h('button', { type: 'button', class: 'pw-close', 'aria-label': 'סגירה', onclick: () => { clearTimers(); closeModal(); } }, 'חזרה ✕'))),
+        h('div', { class: 'pw-hub-sub' },
+          activeWords.length
+            ? `${activeWords.length} מילים לאימון · ${games.length} משחקים מוכנים — בחרו משחק או לחצו על מילה להתחיל`
+            : 'משפט פירמידה מהטקסט מוכן לאימון — בחרו להתחיל!')),
+      h('div', { class: 'pw-hub-body' },
+        deck,
+        gamesGrid,
+        masteredShelf));
+  }
+
   function launch(gameKey, startWordId = null) {
     clearTimers();
     root.classList.toggle('is-challenge', isChallenge());
+    if (gameKey === 'hub') { renderHub(); return; }
     const valid = games.some((gm) => gm.key === gameKey) ? gameKey : games[0].key;
     if (valid === 'missing_vowel') renderMissingVowel();
     else if (valid === 'impostor') renderImpostor();
@@ -395,6 +441,7 @@ export function openPracticeStudio({
           diffSwitch,
           h('span', { class: 'pw-live-pts' }, `⭐ +${livePoints * mult}`),
           soundBtn,
+          games.length > 1 ? h('button', { type: 'button', class: 'pw-close', onclick: () => { playGameTone('tap'); renderHub(); } }, 'כל המשחקים') : null,
           h('button', { type: 'button', class: 'pw-close', 'aria-label': 'חזרה לכרטיס', onclick: () => { clearTimers(); closeModal(); } }, 'חזרה ✕'))),
       activityNav,
       h('div', { class: 'pw-step-meta' },

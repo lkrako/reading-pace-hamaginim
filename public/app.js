@@ -747,7 +747,7 @@ function stickerCard(a, { isNew, onOpen }) {
 }
 
 /** Detail modal for one sticker category: every level, what it takes, and a share button. */
-function stickerDetail(st, a, { canShare }) {
+function stickerDetail(st, a, { canShare, onBack } = {}) {
   openModal(h('div', { class: 'ach-detail' },
     h('div', { class: `ach-hero ${tierClass(a.level)}` },
       h('div', { class: 'ach-hero-medallion' }, stickerMedallion(a.key, a.level, { size: 152, tierName: a.tier?.name || '' })),
@@ -761,10 +761,40 @@ function stickerDetail(st, a, { canShare }) {
     a.next ? h('p', { class: 'center muted' }, nextHint(a)) : h('p', { class: 'center big-win' }, '👑 כל הרמות הושגו!'),
     h('div', { class: 'row center-row' },
       canShare && a.level ? h('button', { class: 'primary big', onclick: () => shareSticker(st, a) }, '📤 שיתוף ההישג') : null,
+      onBack ? h('button', { onclick: onBack }, '→ חזרה לאלבום') : null,
       h('button', { onclick: closeModal }, 'סגירה'))));
 }
 
-/** opts.collapsed: render as a closed <details> whose summary is the heading + count (staff view). */
+function openStickerAlbumModal({ st, achievements, newIds = new Set(), canShare = false, stats, readings = [] }) {
+  const earned = earnedCount(achievements), total = totalLevels(achievements);
+  const pct = total ? Math.round((earned / total) * 100) : 0;
+  const sorted = [...achievements].sort((x, y) => (y.level > 0) - (x.level > 0) || y.level - x.level || (y.next?.progress ?? 1) - (x.next?.progress ?? 1));
+  const fill = h('span');
+  fill.style.setProperty('width', `${pct}%`);
+  const reopen = () => openStickerAlbumModal({ st, achievements, newIds, canShare, stats, readings });
+
+  const root = h('div', { class: 'album-modal' },
+    h('div', { class: 'pw-studio-head pw-stage-banner' },
+      h('div', { class: 'pw-studio-bar' },
+        h('div', { class: 'pw-studio-title' },
+          h('strong', {}, `אלבום המדבקות של ${st.first_name}`)),
+        h('div', { class: 'pw-studio-actions' },
+          h('span', { class: 'pw-live-pts' }, `${earned} / ${total} מדבקות`),
+          canShare ? h('button', { type: 'button', class: 'pw-close', onclick: () => shareProgress(st, stats, achievements, readings) }, '📤 שיתוף') : null,
+          h('button', { type: 'button', class: 'pw-close', 'aria-label': 'סגירה', onclick: closeModal }, 'חזרה ✕'))),
+      h('div', { class: 'pw-hub-sub' }, '5 דרגות לאיסוף לכל מדבקה: ארד · כסף · זהב · יהלום · אגדה — לחצו על מדבקה לפרטים'),
+      h('div', { class: 'pw-step-bar' }, fill)),
+    h('div', { class: 'album-modal-body' },
+      h('div', { class: 'achs' }, sorted.map((a) => stickerCard(a, {
+        isNew: [...newIds].some((id) => id.startsWith(`${a.key}:`)),
+        onOpen: (x) => stickerDetail(st, x, { canShare, onBack: reopen }),
+      })))));
+
+  openModal(root);
+  $modal.classList.add('pw-studio-dialog');
+}
+
+/** opts.collapsed: render as a closed <details> (staff view); otherwise a compact clickable preview card opening the full album modal. */
 function stickersSection(st, achievements, { newIds = new Set(), canShare = false, stats, readings = [], collapsed = false } = {}) {
   const earned = earnedCount(achievements), total = totalLevels(achievements);
   const pct = total ? Math.round((earned / total) * 100) : 0;
@@ -773,19 +803,48 @@ function stickersSection(st, achievements, { newIds = new Set(), canShare = fals
   const count = h('span', { class: 'pill album-count' }, `${earned} / ${total} מדבקות`);
   const albumFill = h('span');
   albumFill.style.setProperty('width', `${pct}%`);
-  return h(collapsed ? 'details' : 'section', { class: collapsed ? 'fam-card fold-card stickers-album' : 'fam-card stickers-album' },
-    collapsed
-      ? h('summary', {}, title, h('span', { class: 'row' }, count, h('span', { class: 'fold-arrow', 'aria-hidden': 'true' }, '▾')))
-      : h('div', { class: 'row spread' }, title, count),
-    h('div', { class: 'album-meter' },
-      h('div', { class: 'album-bar' }, albumFill),
-      h('div', { class: 'album-tiers small muted' }, '5 דרגות לאיסוף: ארד · כסף · זהב · יהלום · אגדה — לחצו על מדבקה לפרטים')),
-    h('div', { class: 'achs' }, sorted.map((a) => stickerCard(a, {
-      isNew: [...newIds].some((id) => id.startsWith(`${a.key}:`)),
-      onOpen: (x) => stickerDetail(st, x, { canShare }),
-    }))),
-    canShare ? h('div', { class: 'center' },
-      h('button', { class: 'share-btn', onclick: () => shareProgress(st, stats, achievements, readings) }, '📤 שיתוף ההתקדמות')) : null);
+  const openAlbum = () => openStickerAlbumModal({ st, achievements, newIds, canShare, stats, readings });
+
+  if (collapsed) {
+    return h('details', { class: 'fam-card fold-card stickers-album' },
+      h('summary', {}, title, h('span', { class: 'row' }, count, h('span', { class: 'fold-arrow', 'aria-hidden': 'true' }, '▾'))),
+      h('div', { class: 'album-meter' },
+        h('div', { class: 'album-bar' }, albumFill),
+        h('div', { class: 'album-tiers small muted' }, '5 דרגות לאיסוף: ארד · כסף · זהב · יהלום · אגדה — לחצו על מדבקה לפרטים')),
+      h('div', { class: 'achs' }, sorted.map((a) => stickerCard(a, {
+        isNew: [...newIds].some((id) => id.startsWith(`${a.key}:`)),
+        onOpen: (x) => stickerDetail(st, x, { canShare }),
+      }))));
+  }
+
+  const previewItems = sorted.slice(0, 4);
+  const restCount = Math.max(0, sorted.length - previewItems.length);
+  const hasNew = newIds.size > 0;
+
+  return h('section', { class: 'fam-card stickers-album album-preview-card' },
+    h('div', { class: 'row spread' },
+      h('div', { class: 'row' }, title, hasNew ? h('span', { class: 'badge warn' }, 'חדש!') : null),
+      count),
+    h('div', { class: 'album-meter' }, h('div', { class: 'album-bar' }, albumFill)),
+    h('div', { class: 'album-preview-strip' },
+      previewItems.map((a) => h('button', {
+        type: 'button',
+        class: `album-mini-slot ${tierClass(a.level)}`,
+        title: a.name,
+        onclick: () => stickerDetail(st, a, { canShare, onBack: openAlbum }),
+      },
+      stickerMedallion(a.key, a.level, { size: 64, tierName: a.tier?.name || '' }),
+      h('span', { class: 'album-mini-name' }, a.name))),
+      restCount > 0 ? h('button', {
+        type: 'button',
+        class: 'album-mini-more',
+        onclick: openAlbum,
+      }, h('strong', {}, `+${restCount}`), h('span', {}, 'נוספות')) : null),
+    h('button', { type: 'button', class: 'pw-enter-bar album-enter-bar', onclick: openAlbum },
+      h('span', { class: 'pw-enter-text' },
+        h('strong', {}, `פתיחת אלבום המדבקות (${sorted.length} מדבקות)`),
+        h('span', { class: 'small muted' }, 'צפייה בכל הדרגות, ההתקדמות ושיתוף הישגים')),
+      h('span', { class: 'pw-enter-arrow', 'aria-hidden': 'true' }, '←')));
 }
 
 // ----- share images (drawn on a canvas; never include the private link or last name) -----
@@ -1270,7 +1329,7 @@ async function familyView(token, { celebrateAfter = false } = {}) {
       hasGames ? h('button', {
         type: 'button',
         class: 'cta pw-hero-btn',
-        onclick: () => openStudentStudio(activeCount ? 'builder' : 'pyramid'),
+        onclick: () => openStudentStudio('hub'),
       }, playLabel) : null,
       h('button', {
         type: 'button',
