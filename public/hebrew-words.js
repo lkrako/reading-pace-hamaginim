@@ -1298,15 +1298,38 @@ export function buildFluencyGrid(words, { difficulty = 'normal', rng = Math.rand
 
 // ---------- Game 4: Missing Vowel / Letter Cluster (השלימו את התנועה/האות החסרה) ----------
 
-const ALT_VOWELS = ['\u05B7', '\u05B4', '\u05B6', '\u05B9', '\u05BB', '\u05B8', '\u05B5'];
+// Exactly ONE canonical nikud mark per distinct Modern Hebrew vowel sound (A, E, I, O, U)
+// so two same-sounding marks (Segol/Tsere, Patah/Qamats, Holam Haser/Male, Qubuts/Shuruq) NEVER compete!
+const CANONICAL_VOWELS = [
+  { family: 'a', mark: '\u05B7' }, // פתח (A)
+  { family: 'e', mark: '\u05B6' }, // סגול (E)
+  { family: 'i', mark: '\u05B4' }, // חיריק (I)
+  { family: 'o', mark: '\u05B9' }, // חולם חסר (O)
+  { family: 'u', mark: '\u05BB' }, // קובוץ (U)
+];
 const LOOKALIKE_LETTERS = {
   ב: 'כ', כ: 'ב', ח: 'ה', ה: 'ח', ד: 'ר', ר: 'ד', ו: 'ז', ז: 'ו', מ: 'ס', ס: 'מ',
   ט: 'ת', ת: 'ט', פ: 'כ', ע: 'צ', ש: 'ע', א: 'ע', ל: 'כ', נ: 'ג', ג: 'נ', ק: 'ר',
 };
 
+/** Returns the Modern Hebrew vowel sound family ('a'|'e'|'i'|'o'|'u'|'shva'|null) for a vocalized cluster/unit. */
+export function vowelSoundFamily(text) {
+  const s = String(text || '');
+  if (/ו\u05BC(?![\u05B0-\u05BB\u05C7])/.test(s) || /\u05BB/.test(s)) return 'u';
+  if (/[\u05B3\u05B9\u05BA\u05C7]/.test(s)) return 'o';
+  if (/[\u05B2\u05B7\u05B8]/.test(s)) return 'a';
+  if (/[\u05B1\u05B5\u05B6]/.test(s)) return 'e';
+  if (/\u05B4/.test(s)) return 'i';
+  if (/\u05B0/.test(s)) return 'shva';
+  return null;
+}
+
 /**
  * Builds "Missing Vowel / Letter" puzzles.
  * Prioritizes the exact cluster the teacher marked as a vowel error (focus_cluster)!
+ * Guarantees phonetically distinct options:
+ * - Never mixes Segol & Tsere, Patah & Qamats, Holam Haser & Holam Male, Qubuts & Shuruq, or Hiriq Haser & Hiriq Male.
+ * - Groups consonant + mater lectionis (וֹ, וּ, silent י) into one natural reading unit so full/defective spelling never collides.
  */
 export function buildMissingClusterPuzzles(words, { difficulty = 'normal', rng = Math.random } = {}) {
   const challenge = difficulty === 'challenge';
@@ -1324,49 +1347,114 @@ export function buildMissingClusterPuzzles(words, { difficulty = 'normal', rng =
       targetIdx = picked ? picked.index : 0;
     }
 
-    const target = cls[targetIdx] || { text: info.word[0] || '', letter: info.word[0] || '' };
-    const seen = new Set([target.text]);
+    // Group consonant + following mater lectionis (וֹ / וּ / silent י) into a single clean reading unit.
+    let spanStart = targetIdx;
+    let spanEnd = targetIdx;
+    const isSilentYod = (c) => c && c.letter === 'י' && !c.hasVowel && !c.hasShva && !c.hasDagesh;
+    const isMaterVav = (c) => c && (c.isHolamMale || c.isShuruq);
+    const isBareConsonant = (c) => c && c.isHebrew && !c.hasVowel && !c.hasShva;
+
+    const cur = cls[targetIdx];
+    const prev = cls[targetIdx - 1];
+    const next = cls[targetIdx + 1];
+
+    if (cur && isMaterVav(cur) && isBareConsonant(prev)) {
+      spanStart = targetIdx - 1;
+    } else if (cur && isBareConsonant(cur) && isMaterVav(next)) {
+      spanEnd = targetIdx + 1;
+    } else if (cur && /[\u05B4\u05B5\u05B6]/.test(cur.text) && isSilentYod(next)) {
+      spanEnd = targetIdx + 1;
+    } else if (cur && isSilentYod(cur) && prev && /[\u05B4\u05B5\u05B6]/.test(prev.text)) {
+      spanStart = targetIdx - 1;
+    }
+
+    const answer = cls.slice(spanStart, spanEnd + 1).map((c) => c.text).join('') || info.word[0] || '';
+    const base = cls[spanStart] || { text: answer[0] || '', letter: answer[0] || '' };
+    const mater = spanEnd > spanStart ? cls[spanEnd] : null;
+    const answerFamily = vowelSoundFamily(answer);
+
+    const seen = new Set([answer]);
+    const usedFamilies = new Set();
+    if (answerFamily) usedFamilies.add(answerFamily);
+    // Shva na sounds like E in Modern Hebrew, so don't compete Shva against Segol/Tsere.
+    if (answerFamily === 'shva') usedFamilies.add('e');
+
     const distractors = [];
-    const push = (t) => { if (t && !seen.has(t)) { seen.add(t); distractors.push(t); } };
+    const push = (t, { allowSameFamily = false } = {}) => {
+      if (!t || seen.has(t)) return;
+      const fam = vowelSoundFamily(t);
+      if (!allowSameFamily && fam && usedFamilies.has(fam)) return;
+      seen.add(t);
+      if (!allowSameFamily && fam) usedFamilies.add(fam);
+      distractors.push(t);
+    };
 
     // Keep base letter + shin/sin dot + dagesh when generating vowel variants.
-    const dot = SHIN_DOT.test(target.text) ? '\u05C1' : SIN_DOT.test(target.text) ? '\u05C2' : '';
-    const dag = target.hasDagesh ? '\u05BC' : '';
+    const dot = SHIN_DOT.test(base.text) ? '\u05C1' : SIN_DOT.test(base.text) ? '\u05C2' : '';
+    const dag = base.hasDagesh ? '\u05BC' : '';
+    const stem = base.letter + dot + dag;
 
-    if (target.isHolamMale) {
-      push('וּ'); push('וְ'); push('וָ'); push('וִ');
-    } else if (target.isShuruq) {
-      push('וֹ'); push('וְ'); push('וָ'); push('וִ');
-    } else if (hasNikud(target.text)) {
-      if (challenge && target.letter === 'ש') {
-        const flippedDot = SHIN_DOT.test(target.text) ? '\u05C2' : '\u05C1';
-        push(target.text.replace(/[\u05C1\u05C2]/, flippedDot));
-      }
-      if (challenge && target.hasDagesh && ['ב', 'כ', 'פ'].includes(target.letter)) {
-        push(target.text.replace(/\u05BC/, ''));
-      }
-      for (const v of shuffle(ALT_VOWELS, rng)) {
+    if (mater && isMaterVav(mater)) {
+      // Full-spelling vav unit (e.g. לוֹ or פּוּ): contrast O <-> U using full vav, plus A/E/I — NEVER Holam Haser or Qubuts!
+      if (mater.isHolamMale) push(`${stem}וּ`);
+      else if (mater.isShuruq) push(`${stem}וֹ`);
+      for (const cv of shuffle(CANONICAL_VOWELS, rng)) {
         if (distractors.length >= 3) break;
-        push(target.letter + dot + dag + v);
+        if (cv.family === 'o' || cv.family === 'u') continue; // never mix defective O/U with full-spelling vav
+        push(stem + cv.mark);
+      }
+    } else if (mater && isSilentYod(mater)) {
+      // Full-spelling yod unit (e.g. מִי or בֵּי): contrast with other distinct vowel sounds — NEVER defective Hiriq/Segol/Tsere!
+      const altForms = shuffle([
+        { family: 'a', text: `${stem}\u05B7` },
+        { family: 'e', text: `${stem}\u05B6` },
+        { family: 'i', text: `${stem}\u05B4י` },
+        { family: 'o', text: `${stem}וֹ` },
+        { family: 'u', text: `${stem}וּ` },
+      ], rng);
+      for (const alt of altForms) {
+        if (distractors.length >= 3) break;
+        push(alt.text);
+      }
+    } else if (!mater && isMaterVav(base)) {
+      // Standalone word-initial vav (e.g. וּבַגַּן): contrast distinct vowel sounds on vav.
+      if (base.isHolamMale) push('וּ');
+      else if (base.isShuruq) push('וֹ');
+      for (const opt of shuffle(['וַ', 'וִ', 'וְ'], rng)) {
+        if (distractors.length >= 3) break;
+        push(opt);
+      }
+    } else if (hasNikud(answer)) {
+      // Single vocalized cluster: audible consonant contrast in challenge mode + strictly distinct vowel families!
+      if (challenge && base.letter === 'ש' && (SHIN_DOT.test(answer) || SIN_DOT.test(answer))) {
+        const flippedDot = SHIN_DOT.test(answer) ? '\u05C2' : '\u05C1';
+        push(answer.replace(/[\u05C1\u05C2]/, flippedDot), { allowSameFamily: true });
+      }
+      if (challenge && base.hasDagesh && ['ב', 'כ', 'פ'].includes(base.letter)) {
+        push(answer.replace(/\u05BC/, ''), { allowSameFamily: true });
+      }
+      for (const cv of shuffle(CANONICAL_VOWELS, rng)) {
+        if (distractors.length >= 3) break;
+        push(stem + cv.mark);
       }
     } else {
       // Unvocalized letter fallback: offer visually similar letters.
-      const alt = LOOKALIKE_LETTERS[target.letter];
-      if (alt) push(alt);
+      const alt = LOOKALIKE_LETTERS[base.letter];
+      if (alt) push(alt, { allowSameFamily: true });
       for (const l of shuffle(['ב', 'כ', 'ד', 'ר', 'ה', 'ח', 'ת', 'מ', 'ל', 'ש'], rng)) {
         if (distractors.length >= 3) break;
-        push(l);
+        push(l, { allowSameFamily: true });
       }
     }
 
     return {
       wordId: entry.id,
       word: info.word,
-      before: cls.slice(0, targetIdx).map((c) => c.text).join(''),
-      after: cls.slice(targetIdx + 1).map((c) => c.text).join(''),
-      answer: target.text,
-      fromTeacherMark: Number.isInteger(entry.focus_cluster) && entry.focus_cluster === targetIdx,
-      options: shuffle([target.text, ...distractors.slice(0, 3)], rng),
+      before: cls.slice(0, spanStart).map((c) => c.text).join(''),
+      after: cls.slice(spanEnd + 1).map((c) => c.text).join(''),
+      answer,
+      fromTeacherMark: Number.isInteger(entry.focus_cluster) && entry.focus_cluster >= spanStart && entry.focus_cluster <= spanEnd,
+      options: shuffle([answer, ...distractors.slice(0, 3)], rng),
     };
   });
 }

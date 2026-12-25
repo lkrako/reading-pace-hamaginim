@@ -4,7 +4,7 @@ import {
   cleanHebrewWord, extractMarkedWords, extractSentenceForWord, extractSentences,
   splitSentenceWords, pickCentralSentence, buildTextPyramid, segmentSyllables, detectAffixes, analyzeWord,
   rankForPoints, buildWordPuzzles, buildPatternQuestions, generateLookalikes,
-  buildFluencyGrid, generateDistractorSyllables, buildMissingClusterPuzzles,
+  buildFluencyGrid, generateDistractorSyllables, buildMissingClusterPuzzles, vowelSoundFamily,
   buildImpostorPuzzles, buildMemoryDeck, buildWordHunterBoard,
   buildUnvocalizedMatching, buildRealSentenceExercises,
   PREFIX_RULES, SUFFIX_RULES, PHONICS_RULES, stripNikud,
@@ -289,4 +289,65 @@ test('extractSentences, pickCentralSentence, and buildTextPyramid build cumulati
   assert.equal(pyr.steps[3].words[3].isNew, true);
   assert.equal(pyr.steps[3].words[3].isPracticeWord, true);
   assert.equal(buildTextPyramid('שָׁלוֹם לָכֶם'), null); // fewer than 3 words -> null
+});
+
+test('missing vowel never pairs same-sound vowels (Segol/Tsere, Patah/Qamats, Holam Haser/Male, Qubuts/Shuruq, Hiriq Haser/Male)', () => {
+  const cases = [
+    { id: 1, word: 'הַחֲבֵרִים', focus_cluster: 2 }, // בֵ (tsere -> no segol)
+    { id: 2, word: 'יֶלֶד', focus_cluster: 0 },      // יֶ (segol -> no tsere)
+    { id: 3, word: 'שָׁלוֹם', focus_cluster: 2 },     // לוֹ (holam male -> grouped, no לֹ holam haser)
+    { id: 4, word: 'בֹּקֶר', focus_cluster: 0 },      // בֹּ (holam haser -> no בּוֹ holam male)
+    { id: 5, word: 'סִפּוּר', focus_cluster: 2 },     // פּוּ (shuruq -> grouped, no פֻּ qubuts)
+    { id: 6, word: 'שֻׁלְחָנוֹת', focus_cluster: 0 }, // שֻׁ (qubuts -> no שׁוּ shuruq)
+    { id: 7, word: 'תַּלְמִיד', focus_cluster: 2 },   // מִי (hiriq male -> grouped, no מִ hiriq haser)
+    { id: 8, word: 'מִשְׁפָּחָה', focus_cluster: 2 }, // פָּ (qamats -> no patah)
+  ];
+
+  for (const difficulty of ['normal', 'challenge']) {
+    const puzzles = buildMissingClusterPuzzles(cases, { difficulty, rng: () => 0.31 });
+    for (const p of puzzles) {
+      assert.equal(p.before + p.answer + p.after, p.word, `exact reconstruction for ${p.word}`);
+      assert.equal(p.fromTeacherMark, true, `teacher mark preserved for ${p.word}`);
+      assert.equal(p.options.length, 4, `4 options for ${p.word}`);
+      assert.equal(new Set(p.options).size, 4, `unique options for ${p.word}`);
+      assert.ok(p.options.includes(p.answer), `answer included for ${p.word}`);
+
+      if (difficulty === 'normal') {
+        // In normal mode, every option must have a strictly distinct Modern Hebrew vowel sound!
+        const families = p.options.map(vowelSoundFamily);
+        assert.equal(new Set(families).size, 4, `${p.word} options ${p.options.join(', ')} must have 4 distinct vowel sounds`);
+      }
+
+      // Never Segol + Tsere together on the same consonant
+      const hasSegol = p.options.some((o) => /\u05B6/.test(o));
+      const hasTsere = p.options.some((o) => /\u05B5/.test(o));
+      assert.ok(!(hasSegol && hasTsere), `${p.word} must never mix segol and tsere: ${p.options.join(', ')}`);
+
+      // Never Patah + Qamats together
+      const hasPatah = p.options.some((o) => /\u05B7/.test(o));
+      const hasQamats = p.options.some((o) => /\u05B8/.test(o));
+      assert.ok(!(hasPatah && hasQamats), `${p.word} must never mix patah and qamats: ${p.options.join(', ')}`);
+
+      // Never Holam Male + Holam Haser together
+      const hasHolamMale = p.options.some((o) => /ו\u05B9/.test(o));
+      const hasHolamHaser = p.options.some((o) => /[^ו]\u05B9/.test(o));
+      assert.ok(!(hasHolamMale && hasHolamHaser), `${p.word} must never mix holam male and holam haser: ${p.options.join(', ')}`);
+
+      // Never Shuruq + Qubuts together
+      const hasShuruq = p.options.some((o) => /ו\u05BC/.test(o));
+      const hasQubuts = p.options.some((o) => /\u05BB/.test(o));
+      assert.ok(!(hasShuruq && hasQubuts), `${p.word} must never mix shuruq and qubuts: ${p.options.join(', ')}`);
+    }
+  }
+
+  // Verify mater-lectionis grouping specifically:
+  const pShalom = buildMissingClusterPuzzles([{ id: 3, word: 'שָׁלוֹם', focus_cluster: 2 }], { rng: () => 0.31 })[0];
+  assert.equal(pShalom.answer, 'לוֹ');
+  assert.equal(pShalom.before, 'שָׁ');
+  assert.equal(pShalom.after, 'ם');
+
+  const pTalmid = buildMissingClusterPuzzles([{ id: 7, word: 'תַּלְמִיד', focus_cluster: 2 }], { rng: () => 0.31 })[0];
+  assert.equal(pTalmid.answer, 'מִי');
+  assert.equal(pTalmid.before, 'תַּלְ');
+  assert.equal(pTalmid.after, 'ד');
 });
