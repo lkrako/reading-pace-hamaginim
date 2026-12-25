@@ -582,6 +582,9 @@ function readingForm({ initial = {}, readings = [], title, onSave }) {
           onApplyLevel: (lv) => { compPicker.set(String(lv)); toast(`דירוג הבנת הנקרא הוחל: ${lv} / 6`); },
         });
         if (qBox) compQuestionsMount.replaceChildren(qBox);
+      } else {
+        compQuestionsMount.replaceChildren(h('div', { class: 'ped-assess-box small muted' },
+          '❓ לטקסט זה עדיין לא הוגדרו שאלות הבנת הנקרא. אפשר להוסיף 3–4 שאלות במסך "טקסטים" ← "שאלות הבנה", והן יופיעו כאן אוטומטית בסיום הקריאה.'));
       }
       applyMarks();
     } catch (e) { readerBox.replaceChildren(h('p', { class: 'error' }, e.message)); }
@@ -2125,7 +2128,7 @@ async function readTextFile(file) {
   try { return new TextDecoder('windows-1255').decode(buf); } catch { return utf8; }
 }
 
-function textForm(initial, onSaved) {
+function textForm(initial, onSaved, { focusQuestions = false } = {}) {
   const err = errorBox();
   const used = initial?.times_read > 0;
   const content = h('textarea', { name: 'content', class: 'text-content-input', rows: 10, required: true, readOnly: used,
@@ -2302,12 +2305,15 @@ function textForm(initial, onSaved) {
     } catch (ex) { showError(err, ex); }
   });
   openModal(form);
+  if (focusQuestions) {
+    requestAnimationFrame(() => qEditor.scrollIntoView({ behavior: 'smooth', block: 'center' }));
+  }
 }
 
 async function textsView() {
   const { texts } = await api('GET', '/api/texts');
   const reload = () => textsView();
-  const open = async (t) => textForm({ ...t, ...(await api('GET', `/api/texts/${t.id}`)).text }, reload);
+  const open = async (t, opts = {}) => textForm({ ...t, ...(await api('GET', `/api/texts/${t.id}`)).text }, reload, opts);
   const preview = async (t) => {
     const { text } = await api('GET', `/api/texts/${t.id}`);
     openModal(h('div', { class: 'grid' }, h('h2', {}, text.title),
@@ -2328,19 +2334,21 @@ async function textsView() {
   $app.replaceChildren(
     h('div', { class: 'row spread' }, h('h1', {}, '📄 טקסטים לקריאה'),
       h('button', { class: 'primary', onclick: () => textForm(null, reload) }, '+ טקסט חדש')),
-    h('p', { class: 'muted' }, 'טקסטים שהועלו כאן אפשר לבחור ברישום קריאה של צוות בית הספר. אפשר גם לסמן בכל טקסט מילות אימון קבועות שיישלחו אוטומטית לכל תלמיד/ה שקורא/ת אותו.'),
+    h('p', { class: 'muted' }, 'טקסטים שהועלו כאן אפשר לבחור ברישום קריאה של צוות בית הספר. לכל טקסט אפשר לצרף בנק שאלות הבנת הנקרא (שמופיע למורה מיד בסיום הקריאה), משפט פירמידה ומילות אימון קבועות.'),
     h('section', { class: 'card table-wrap' }, texts.length ? h('table', {},
-      h('thead', {}, h('tr', {}, h('th', {}, 'שם'), h('th', {}, 'רמה'), h('th', {}, 'מילים'), h('th', {}, 'מילות אימון'), h('th', {}, 'הוקרא'), h('th', {}))),
+      h('thead', {}, h('tr', {}, h('th', {}, 'שם'), h('th', {}, 'רמה'), h('th', {}, 'מילים'), h('th', {}, 'שאלות הבנה'), h('th', {}, 'אימון ופירמידה'), h('th', {}, 'הוקרא'), h('th', {}))),
       h('tbody', {}, texts.map((t) => h('tr', { class: t.active ? '' : 'inactive' },
         h('td', {}, h('button', { class: 'link', onclick: () => preview(t) }, t.title), t.active ? null : h('span', { class: 'badge' }, ' בארכיון')),
         h('td', {}, t.level || '—'),
         h('td', {}, t.word_count),
+        h('td', {}, t.comprehension_questions?.length
+          ? h('button', { class: 'link small', onclick: () => open(t, { focusQuestions: true }) }, `❓ ${t.comprehension_questions.length} שאלות`)
+          : h('button', { class: 'link small', onclick: () => open(t, { focusQuestions: true }) }, '+ הוספת שאלות')),
         h('td', {},
-          t.practice_words?.length || t.pyramid_sentence || t.comprehension_questions?.length
+          t.practice_words?.length || t.pyramid_sentence
             ? h('span', { class: 'row' },
               t.practice_words?.length ? h('span', { class: 'badge ok' }, `⭐ ${t.practice_words.length}`) : null,
-              t.pyramid_sentence ? h('span', { class: 'badge ok', title: t.pyramid_sentence }, '🔺 פירמידה') : null,
-              t.comprehension_questions?.length ? h('span', { class: 'badge ok' }, `❓ ${t.comprehension_questions.length} שאלות`) : null)
+              t.pyramid_sentence ? h('span', { class: 'badge ok', title: t.pyramid_sentence }, '🔺 פירמידה') : null)
             : '—'),
         h('td', {}, t.times_read ? `${t.times_read} פעמים` : '—'),
         h('td', {}, h('span', { class: 'row' },
