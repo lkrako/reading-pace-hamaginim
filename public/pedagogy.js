@@ -120,6 +120,9 @@ const NON_CHARACTER_WORDS = new Set([
   'לעצמו', 'לעצמה', 'בקול', 'בכעס', 'בשמחה', 'ברצון', 'באדיבות', 'מייד', 'מיד', 'פתאום', 'לפתע',
   'אחד', 'אחת', 'שני', 'שתי', 'עכשיו', 'קודם', 'כבר', 'מאוד', 'מאד', 'יחד', 'אצלי', 'כאן', 'שם',
   'אליו', 'אליה', 'עליו', 'עליה', 'אותו', 'אותה', 'אותם', 'שלום', 'תודה', 'בבקשה',
+  'בערב', 'בבוקר', 'בלילה', 'בצהריים', 'בצהרים', 'לבית', 'מבית', 'בבית', 'לגן', 'בגן', 'הגן', 'הבית',
+  'הביתה', 'השולחן', 'השלחן', 'הסולם', 'הסלם', 'הצלחת', 'הכיתה', 'הכתה', 'היער', 'החצר', 'האכל', 'האוכל',
+  'לעזור', 'לאכול', 'לשחק', 'ללכת', 'לקרוא', 'לשמוע', 'לראות', 'לדעת', 'כדורי', 'מיץ', 'מרק',
 ]);
 
 const FEM_VERBS = new Set(['אמרה', 'ענתה', 'שאלה', 'ביקשה', 'הזמינה', 'חשבה', 'נכנסה', 'יצאה', 'הלכה', 'פנתה', 'לקחה', 'ראתה', 'דיברה', 'הגישה', 'החליטה']);
@@ -128,17 +131,29 @@ const DIALOGUE_CUE_RE = /["״']|(?:אמר|אמרה|ענה|ענתה|שאל|שאל
 
 function splitNarrativeSentences(title, content) {
   const plainTitle = stripNikud(String(title || '')).replace(/[^\u05D0-\u05EA0-9\s]/g, '').replace(/\s+/g, ' ').trim();
-  const lines = String(content || '').replace(/\r\n?/g, '\n').split('\n').map((l) => l.trim()).filter(Boolean);
-  // Drop a leading line that merely repeats the title.
-  if (lines.length > 1) {
-    const firstPlain = stripNikud(lines[0]).replace(/[^\u05D0-\u05EA0-9\s]/g, '').replace(/\s+/g, ' ').trim();
-    if (firstPlain && (firstPlain === plainTitle || (firstPlain.split(/\s+/).length <= 3 && !/[.!?]$/.test(lines[0])))) {
-      lines.shift();
+  const rawParagraphs = String(content || '').replace(/\r\n?/g, '\n').split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
+  const paragraphs = [];
+  for (let pi = 0; pi < rawParagraphs.length; pi++) {
+    const lines = rawParagraphs[pi].split('\n').map((l) => l.trim()).filter(Boolean);
+    if (pi === 0 && lines.length > 1) {
+      const firstPlain = stripNikud(lines[0]).replace(/[^\u05D0-\u05EA0-9\s]/g, '').replace(/\s+/g, ' ').trim();
+      if (firstPlain && (firstPlain === plainTitle || (firstPlain.split(/\s+/).length <= 3 && !/[.!?]$/.test(lines[0])))) {
+        lines.shift();
+      }
     }
+    // Re-join soft-wrapped lines that broke mid-sentence (no terminal punctuation).
+    const merged = [];
+    for (const line of lines) {
+      if (merged.length && !/[.!?؟…"״':]$/.test(merged.at(-1))) {
+        merged[merged.length - 1] += ` ${line}`;
+      } else {
+        merged.push(line);
+      }
+    }
+    paragraphs.push(...merged);
   }
-  const body = lines.join('\n');
   const out = [];
-  for (const para of body.split('\n')) {
+  for (const para of paragraphs) {
     const parts = para.match(/[^.!?؟…]+[.!?؟…]*["״׳']*/g) || [para];
     for (const p of parts) {
       const cleaned = p.replace(/\s+/g, ' ').trim();
@@ -189,8 +204,8 @@ export function generateComprehensionQuestions(title = '', content = '') {
   // Check title pairs like "השועל והחסידה"
   const titlePair = cleanTitle.match(/^(ה[א-ת]{2,12})\s+ו(ה[א-ת]{2,12})$/);
   if (titlePair) {
-    charCounts.set(titlePair[1], 3);
-    charCounts.set(titlePair[2], 3);
+    if (!NON_CHARACTER_WORDS.has(titlePair[1])) charCounts.set(titlePair[1], 3);
+    if (!NON_CHARACTER_WORDS.has(titlePair[2])) charCounts.set(titlePair[2], 3);
   }
 
   for (const sent of sentences) {
