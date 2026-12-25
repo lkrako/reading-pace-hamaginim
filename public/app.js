@@ -1161,26 +1161,28 @@ async function currentPushSubscription() {
   return reg ? reg.pushManager.getSubscription() : null;
 }
 
-/** Card that lets a family device sign up for the 19:00 "nobody heard them read yet" reminder. */
+/** Compact clickable card for evening reminder that opens a dedicated full-stage modal on click. */
 function reminderCard(st, apiBase) {
-  const card = h('section', { class: 'fam-card reminder-card', hidden: true });
-  const heading = () => h('h2', {}, '🔔 תזכורת ערב');
+  const card = h('section', { class: 'fam-card compact-launcher-card reminder-card', hidden: true });
   const busy = (btn, on) => { btn.disabled = on; };
+  let lastStatus = null;
+  let modalBodyEl = null;
 
-  async function render() {
-    let status;
-    try {
-      const sub = pushSupported() ? await currentPushSubscription() : null;
-      status = await api('POST', `${apiBase}/push/status`, { endpoint: sub?.endpoint || '' });
-    } catch { return; }
-    if (!status.enabled) { card.hidden = true; return; }
-    card.hidden = false;
+  const bellIcon = () => s('svg', {
+    viewBox: '0 0 24 24', width: '20', height: '20', 'aria-hidden': 'true',
+    fill: 'none', stroke: 'currentColor', 'stroke-width': '2', 'stroke-linecap': 'round', 'stroke-linejoin': 'round',
+  },
+  s('path', { d: 'M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9' }),
+  s('path', { d: 'M13.73 21a2 2 0 0 1-3.46 0' }));
+
+  function buildModalContent(status) {
     const explain = h('div', { class: 'muted small' },
       h('p', {}, `אם עוד לא נרשמה היום קריאה בבית, תגיע התראה למכשיר הזה: "עוד לא שמעתם את ${st.first_name} ${g(st, 'קורא', 'קוראת', 'קורא/ת')}". כל בן משפחה יכול להפעיל בטלפון שלו.`),
       h('p', { class: 'reminder-when' }, `⏰ ${status.schedule}.`));
 
+    let actionPart;
     if (!pushSupported()) {
-      card.replaceChildren(heading(), explain, isIOS() && !isStandalone()
+      actionPart = isIOS() && !isStandalone()
         ? h('div', { class: 'ios-steps' },
           h('strong', {}, 'באייפון מפעילים כך:'),
           h('ol', {},
@@ -1188,15 +1190,10 @@ function reminderCard(st, apiBase) {
             h('li', {}, 'לוחצים על כפתור השיתוף ', h('span', { class: 'kbd' }, '⬆️'), ' ובוחרים "הוספה למסך הבית".'),
             h('li', {}, 'פותחים את "בקצב הקריאה" מהמסך הבית ולוחצים כאן על "הפעלת תזכורת".')),
           h('p', { class: 'muted small' }, 'נדרש iOS 16.4 ומעלה.'))
-        : h('p', { class: 'small' }, 'הדפדפן הזה לא תומך בהתראות. נסו לפתוח את הקישור בכרום או בספארי מעודכן.'));
-      return;
-    }
-    if (Notification.permission === 'denied') {
-      card.replaceChildren(heading(), explain,
-        h('p', { class: 'small warn-text' }, 'ההתראות חסומות במכשיר הזה. כדי להפעיל, מאשרים התראות לאתר בהגדרות הדפדפן ומרעננים את העמוד.'));
-      return;
-    }
-    if (status.subscribed) {
+        : h('p', { class: 'small' }, 'הדפדפן הזה לא תומך בהתראות. נסו לפתוח את הקישור בכרום או בספארי מעודכן.');
+    } else if (Notification.permission === 'denied') {
+      actionPart = h('p', { class: 'small warn-text' }, 'ההתראות חסומות במכשיר הזה. כדי להפעיל, מאשרים התראות לאתר בהגדרות הדפדפן ומרעננים את העמוד.');
+    } else if (status.subscribed) {
       const testBtn = h('button', {}, '🔔 שליחת התראת ניסיון');
       const offBtn = h('button', { class: 'link danger' }, 'ביטול התזכורת');
       testBtn.addEventListener('click', async () => {
@@ -1215,38 +1212,159 @@ function reminderCard(st, apiBase) {
         } catch (e) { toast(e.message); }
         render();
       });
-      card.replaceChildren(heading(),
+      actionPart = h('div', { class: 'grid' },
         h('p', { class: 'reminder-on' }, '✅ התזכורת פעילה במכשיר הזה'),
         h('div', { class: 'row' }, testBtn, offBtn));
-      return;
+    } else {
+      const onBtn = h('button', { class: 'primary big' }, '🔔 הפעלת תזכורת במכשיר הזה');
+      onBtn.addEventListener('click', async () => {
+        busy(onBtn, true);
+        try {
+          const reg = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+          await navigator.serviceWorker.ready;
+          if (await Notification.requestPermission() !== 'granted') { toast('לא אושרו התראות'); return render(); }
+          const key = b64urlToBytes(status.publicKey);
+          let sub;
+          try { sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key }); }
+          catch (e) {
+            // An old subscription made with a different key: replace it.
+            const old = await reg.pushManager.getSubscription();
+            if (!old) throw e;
+            await old.unsubscribe();
+            sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+          }
+          await api('POST', `${apiBase}/push/subscribe`, { subscription: sub.toJSON() });
+          toast('מעולה! התזכורת הופעלה 🔔');
+        } catch (e) { toast(e.message || 'ההפעלה נכשלה'); }
+        finally { busy(onBtn, false); }
+        render();
+      });
+      actionPart = h('div', { class: 'row' }, onBtn);
     }
-    const onBtn = h('button', { class: 'primary' }, '🔔 הפעלת תזכורת');
-    onBtn.addEventListener('click', async () => {
-      busy(onBtn, true);
-      try {
-        const reg = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
-        await navigator.serviceWorker.ready;
-        if (await Notification.requestPermission() !== 'granted') { toast('לא אושרו התראות'); return render(); }
-        const key = b64urlToBytes(status.publicKey);
-        let sub;
-        try { sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key }); }
-        catch (e) {
-          // An old subscription made with a different key: replace it.
-          const old = await reg.pushManager.getSubscription();
-          if (!old) throw e;
-          await old.unsubscribe();
-          sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
-        }
-        await api('POST', `${apiBase}/push/subscribe`, { subscription: sub.toJSON() });
-        toast('מעולה! התזכורת הופעלה 🔔');
-      } catch (e) { toast(e.message || 'ההפעלה נכשלה'); }
-      finally { busy(onBtn, false); }
-      render();
-    });
-    card.replaceChildren(heading(), explain, onBtn);
+
+    const statusText = !pushSupported()
+      ? (isIOS() && !isStandalone() ? 'נדרשת הוספה למסך הבית' : 'לא נתמך בדפדפן')
+      : Notification.permission === 'denied' ? 'התראות חסומות'
+        : status.subscribed ? 'פעילה במכשיר זה ✓' : 'כבויה כרגע';
+
+    return [
+      h('div', { class: 'pw-studio-head pw-stage-banner' },
+        h('div', { class: 'pw-studio-bar' },
+          h('div', { class: 'pw-studio-title' },
+            h('span', { class: 'pw-stage-ic', 'aria-hidden': 'true' }, bellIcon()),
+            h('strong', {}, 'תזכורת ערב לקריאה')),
+          h('div', { class: 'pw-studio-actions' },
+            h('span', { class: 'pw-live-pts' }, statusText),
+            h('button', { type: 'button', class: 'pw-close', 'aria-label': 'סגירה', onclick: closeModal }, 'חזרה ✕'))),
+        h('div', { class: 'pw-hub-sub' }, `התראה עדינה למכשיר זה בימים שעוד לא נרשמה קריאה ל${st.first_name}`)),
+      h('div', { class: 'pw-hub-body' },
+        h('div', { class: 'card' }, explain, actionPart)),
+    ];
+  }
+
+  function openReminderModal() {
+    if (!lastStatus) return;
+    modalBodyEl = h('div', { class: 'pw-studio' }, ...buildModalContent(lastStatus));
+    openModal(modalBodyEl);
+    $modal.classList.add('pw-studio-dialog');
+    $modal.addEventListener('close', () => { modalBodyEl = null; }, { once: true });
+  }
+
+  async function render() {
+    let status;
+    try {
+      const sub = pushSupported() ? await currentPushSubscription() : null;
+      status = await api('POST', `${apiBase}/push/status`, { endpoint: sub?.endpoint || '' });
+    } catch { return; }
+    if (!status.enabled) { card.hidden = true; return; }
+    lastStatus = status;
+    card.hidden = false;
+
+    const isOn = pushSupported() && Notification.permission !== 'denied' && status.subscribed;
+    const isDenied = pushSupported() && Notification.permission === 'denied';
+    const badgeCls = isOn ? 'badge ok' : isDenied ? 'badge warn' : 'badge';
+    const badgeText = isOn ? 'פעילה ✓' : isDenied ? 'חסומה' : 'להפעלה';
+    const subText = isOn
+      ? `פעילה במכשיר זה · ${status.schedule}`
+      : `תזכורת עדינה בערב אם עוד לא קראנו היום · ${status.schedule}`;
+
+    card.replaceChildren(
+      h('button', { type: 'button', class: 'pw-enter-bar compact-card-btn', onclick: openReminderModal },
+        h('span', { class: 'pw-enter-main' },
+          h('span', { class: `pw-mini-ic compact-ic${isOn ? ' tone-olive' : ''}`, 'aria-hidden': 'true' }, bellIcon()),
+          h('span', { class: 'pw-enter-text' },
+            h('span', { class: 'row' }, h('strong', {}, 'תזכורת ערב'), h('span', { class: badgeCls }, badgeText)),
+            h('span', { class: 'small muted' }, subText))),
+        h('span', { class: 'pw-enter-arrow', 'aria-hidden': 'true' }, '←')));
+
+    if (modalBodyEl && $modal.open) {
+      modalBodyEl.replaceChildren(...buildModalContent(status));
+    }
   }
   render();
   return card;
+}
+
+/** Compact clickable card for weekly reading minutes that opens a dedicated full-stage chart modal. */
+function weeklyMinutesCard(st, stats) {
+  const weeks = stats.weeks || [];
+  const goal = stats.weekly_goal;
+  const nonZero = weeks.filter((w) => w.minutes > 0);
+  const avgWeek = nonZero.length ? Math.round(nonZero.reduce((sum, w) => sum + w.minutes, 0) / nonZero.length) : 0;
+  const bestWeek = weeks.reduce((m, w) => Math.max(m, w.minutes), 0);
+  const metWeeks = goal ? weeks.filter((w) => w.minutes >= goal).length : 0;
+  const recent = weeks.slice(-6);
+  const maxRecent = Math.max(...recent.map((w) => w.minutes), goal || 0, 1);
+
+  const chartIcon = () => s('svg', {
+    viewBox: '0 0 24 24', width: '20', height: '20', 'aria-hidden': 'true',
+    fill: 'none', stroke: 'currentColor', 'stroke-width': '2', 'stroke-linecap': 'round', 'stroke-linejoin': 'round',
+  },
+  s('path', { d: 'M18 20V10M12 20V4M6 20v-6' }));
+
+  const openChartModal = () => {
+    const root = h('div', { class: 'pw-studio' },
+      h('div', { class: 'pw-studio-head pw-stage-banner' },
+        h('div', { class: 'pw-studio-bar' },
+          h('div', { class: 'pw-studio-title' },
+            h('span', { class: 'pw-stage-ic', 'aria-hidden': 'true' }, chartIcon()),
+            h('strong', {}, `דקות קריאה בכל שבוע · ${st.first_name}`)),
+          h('div', { class: 'pw-studio-actions' },
+            goal ? h('span', { class: 'pw-live-pts' }, `יעד: ${goal} דק׳ לשבוע`) : null,
+            h('button', { type: 'button', class: 'pw-close', 'aria-label': 'סגירה', onclick: closeModal }, 'חזרה ✕'))),
+        h('div', { class: 'pw-hub-sub' }, 'מעקב שבועי אחר סך דקות הקריאה — עמודות ירוקות מציינות עמידה ביעד')),
+      h('div', { class: 'pw-hub-body' },
+        h('div', { class: 'stats weekly-modal-stats' },
+          h('div', { class: 'stat' }, h('div', { class: 'label' }, 'השבוע'), h('div', { class: 'value' }, `${stats.week_minutes} דק׳`)),
+          h('div', { class: 'stat' }, h('div', { class: 'label' }, 'ממוצע שבועי'), h('div', { class: 'value' }, `${avgWeek} דק׳`)),
+          h('div', { class: 'stat' }, h('div', { class: 'label' }, 'שיא שבועי'), h('div', { class: 'value' }, `${bestWeek} דק׳`)),
+          goal ? h('div', { class: 'stat' }, h('div', { class: 'label' }, 'שבועות ביעד'), h('div', { class: 'value up' }, metWeeks)) : null),
+        h('div', { class: 'card' }, barChart(weeks, goal))));
+    openModal(root);
+    $modal.classList.add('pw-studio-dialog');
+  };
+
+  const sparkline = h('div', { class: 'mini-spark', 'aria-hidden': 'true' },
+    recent.map((w) => {
+      const bar = h('span', { class: goal && w.minutes >= goal ? 'met' : '' });
+      bar.style.setProperty('height', `${Math.max(14, Math.round((w.minutes / maxRecent) * 100))}%`);
+      return bar;
+    }));
+
+  return h('section', { class: 'fam-card compact-launcher-card' },
+    h('button', { type: 'button', class: 'pw-enter-bar compact-card-btn', onclick: openChartModal },
+      h('span', { class: 'pw-enter-main' },
+        h('span', { class: 'pw-mini-ic compact-ic tone-navy', 'aria-hidden': 'true' }, chartIcon()),
+        h('span', { class: 'pw-enter-text' },
+          h('span', { class: 'row' },
+            h('strong', {}, 'דקות קריאה בכל שבוע'),
+            h('span', { class: 'badge ok' }, `השבוע: ${stats.week_minutes} דק׳`)),
+          h('span', { class: 'small muted' }, bestWeek
+            ? `ממוצע ${avgWeek} דק׳ · שיא ${bestWeek} דק׳${goal ? ` · ${metWeeks} שבועות ביעד` : ''}`
+            : 'לחיצה לפתיחת הגרף השבועי המלא'))),
+      h('span', { class: 'row compact-end' },
+        sparkline,
+        h('span', { class: 'pw-enter-arrow', 'aria-hidden': 'true' }, '←'))));
 }
 
 const reportFamilyVisit = createVisitReporter((token, visit_id) =>
@@ -1368,8 +1486,8 @@ async function familyView(token, { celebrateAfter = false } = {}) {
     funFacts(st, stats, readings),
     paceJourney(st, stats),
     stickersSection(st, achievements, { newIds, canShare: true, stats, readings }),
+    weeklyMinutesCard(st, stats),
     reminderCard(st, api$),
-    h('section', { class: 'fam-card' }, h('h2', {}, 'דקות קריאה בכל שבוע'), barChart(stats.weeks, stats.weekly_goal)),
     h('section', { class: 'fam-card' },
       h('div', { class: 'row spread' }, h('h2', {}, 'יומן הקריאה'), h('button', { onclick: add }, '+ הוספה')),
       readings.length ? [logList, showAll] : h('p', { class: 'empty' }, 'עוד אין רישומים. לוחצים על "+ הוספת קריאה" ומתחילים!')),

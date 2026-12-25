@@ -2345,3 +2345,48 @@ body.share-page img { width: 100%; height: auto; border-radius: 22px; box-shadow
   .album-preview-strip { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .pw-hub-body, .album-modal-body { padding: .95rem .85rem 1.2rem; }
 }
+
+/* Compact single-row launcher cards (Weekly Minutes & Evening Reminder) */
+.compact-launcher-card {
+  padding: 0;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+}
+.compact-card-btn {
+  padding: .95rem 1.15rem;
+  border-radius: 20px;
+}
+.compact-ic {
+  width: 42px;
+  height: 42px;
+  border-radius: 13px;
+}
+.compact-end {
+  flex: none;
+  gap: .65rem;
+}
+.mini-spark {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 30px;
+  padding: 4px 6px;
+  border-radius: 10px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+}
+.mini-spark span {
+  width: 6px;
+  border-radius: 3px 3px 1px 1px;
+  background: #eab349;
+}
+.mini-spark span.met {
+  background: var(--good);
+}
+.weekly-modal-stats {
+  margin-bottom: 1rem;
+}
+@media (max-width: 520px) {
+  .mini-spark { display: none; }
+}
