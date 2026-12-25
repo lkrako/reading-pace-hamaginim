@@ -14,7 +14,7 @@ import { TIERS, computeAchievements, earnedIds, earnedCount, totalLevels, maxStr
 import { tokenizeText, letterClusters, summarizeMarks, countPriorWordErrors, computeWordErrorCounts } from '/text-tools.js';
 import { ATTENTION_CATEGORIES, ATTENTION_PRIORITIES, ATTENTION_STATUSES } from '/attention.js';
 import { createVisitReporter } from '/family-visits.js';
-import { analyzeWord, cleanHebrewWord, extractSentenceForWord, extractSentences, stripNikud } from '/hebrew-words.js';
+import { analyzeWord, cleanHebrewWord, extractSentenceForWord, extractSentences, rankForPoints, stripNikud } from '/hebrew-words.js';
 import { practiceStationCard, openPracticeStudio, openWordPickerModal, openPyramidPickerModal, starsBar, rankBanner, availableGamesFor } from '/word-practice.js';
 
 /** Gendered Hebrew: g(student, 'קרא', 'קראה') → by the student's gender, or 'קרא/ה' when unknown. */
@@ -72,11 +72,13 @@ function toast(msg) {
 }
 
 function openModal(...content) {
+  $modal.classList.remove('pw-studio-dialog');
   $modalBody.replaceChildren(...content);
   if (!$modal.open) $modal.showModal();
 }
 const closeModal = () => $modal.close();
 $modal.addEventListener('click', (e) => { if (e.target === $modal) closeModal(); });
+$modal.addEventListener('close', () => { $modal.classList.remove('pw-studio-dialog'); });
 
 const pad = (n) => String(n).padStart(2, '0');
 const isoOffset = (days) => { const d = new Date(); d.setDate(d.getDate() + days); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
@@ -943,13 +945,16 @@ function weekCard(st, stats, readings) {
     const iso = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
     const read = readDays.has(iso);
     return h('div', { class: `day${read ? ' read' : ''}${iso === today ? ' today' : ''}${iso > today ? ' future' : ''}` },
-      h('div', { class: 'star' }, read ? '⭐' : iso > today ? '' : '·'),
+      h('div', { class: 'star', 'aria-hidden': 'true' }, read ? '✓' : ''),
       h('div', { class: 'letter' }, letter));
   });
   const goal = stats.weekly_goal;
   const left = goal ? goal - stats.week_minutes : null;
+  const pct = goal ? Math.min(100, Math.round((stats.week_minutes / goal) * 100)) : null;
   return h('section', { class: 'fam-card week' },
-    h('h2', {}, 'השבוע שלנו'),
+    h('div', { class: 'row spread' },
+      h('h2', {}, `השבוע של ${st.first_name}`),
+      pct !== null ? h('span', { class: 'pill' }, `${pct}% מהיעד`) : null),
     h('div', { class: 'week-body' },
       progressRing(stats.week_minutes, goal),
       h('div', { class: 'week-side' },
@@ -1207,7 +1212,9 @@ async function familyView(token, { celebrateAfter = false } = {}) {
 
   let currentPractice = practice;
   const practiceMount = h('div', { id: 'practice-station' });
-  const heroActionMount = h('div', { class: 'fam-hero-cta' });
+  const heroRankBadgeMount = h('div', { class: 'fam-rank-badge-wrap' });
+  const heroRankMeterMount = h('div');
+  const heroActionMount = h('div', { class: 'fam-hero-actions' });
   const openStudentStudio = (game = 'builder', wordId = null, difficulty = 'normal') => openPracticeStudio({
     student: st,
     practice: currentPractice,
@@ -1223,19 +1230,44 @@ async function familyView(token, { celebrateAfter = false } = {}) {
     const pyramidCount = (currentPractice?.pyramid_sentences || []).length;
     const pts = currentPractice?.stats?.points || 0;
     const hasGames = activeCount > 0 || pyramidCount > 0;
-    heroActionMount.replaceChildren(...(hasGames ? [
-      h('button', {
+    const rank = rankForPoints(pts, st.gender);
+
+    $nav.replaceChildren(h('span', { class: 'bar-pts-pill' }, `⭐ ${rank.points} נק׳`));
+    heroRankBadgeMount.replaceChildren(
+      h('span', { class: 'fam-rank-pill' }, `${rank.icon} דרגה ${rank.level} · ${rank.title}`));
+
+    const fill = h('span');
+    fill.style.setProperty('width', `${Math.round((rank.next ? rank.next.progress : 1) * 100)}%`);
+    heroRankMeterMount.replaceChildren(
+      h('div', { class: 'fam-hero-rank' },
+        h('div', { class: 'fam-hero-rank-top' },
+          h('span', { class: 'fam-hero-pts' }, `⭐ ${rank.points} נקודות`),
+          h('span', { class: 'fam-hero-next' }, rank.next
+            ? `עוד ${rank.next.remaining} נק׳ לדרגת ${rank.next.title}`
+            : '👑 הגעת לדרגה הגבוהה ביותר!')),
+        h('div', { class: 'fam-hero-bar' }, fill)));
+
+    const playLabel = activeCount
+      ? `▶ מתחילים לתרגל (${activeCount} מילים${pyramidCount ? ' · פירמידה' : ''})`
+      : '▶ פירמידת המשפט';
+    heroActionMount.replaceChildren(...[
+      hasGames ? h('button', {
         type: 'button',
         class: 'cta pw-hero-btn',
         onclick: () => openStudentStudio(activeCount ? 'builder' : 'pyramid'),
-      }, activeCount
-        ? `🎮 משחקי קריאה (${activeCount} מילים${pyramidCount ? ' · 🔺 פירמידה' : ''}${pts ? ` · ⭐ ${pts}` : ''})`
-        : `🔺 פירמידת המשפט${pts ? ` · ⭐ ${pts}` : ''}`),
-    ] : []));
+      }, playLabel) : null,
+      h('button', {
+        type: 'button',
+        class: hasGames ? 'cta-secondary' : 'cta',
+        onclick: add,
+      }, '+ הוספת קריאה'),
+    ].filter(Boolean));
+
     const card = practiceStationCard({
       student: st,
       practice: currentPractice,
       onStart: (game, wordId, difficulty) => openStudentStudio(game, wordId, difficulty),
+      showRank: false,
     });
     practiceMount.replaceChildren(...(card ? [card] : []));
   };
@@ -1248,17 +1280,18 @@ async function familyView(token, { celebrateAfter = false } = {}) {
   } }, `הצגת כל ${readings.length} הרישומים`) : null;
 
   $app.replaceChildren(
-    // Always-visible "add a reading" button, pinned to the top of the screen.
+    // Always-visible "add a reading" bar, pinned calmly to the top of the screen.
     h('div', { class: 'add-bar' },
       h('button', { class: 'add-reading', onclick: add },
         h('span', { class: 'add-plus', 'aria-hidden': 'true' }, '+'),
         h('span', { class: 'add-text' },
           h('span', { class: 'add-title' }, 'הוספת רישום קריאה'),
-          h('span', { class: 'add-sub' }, `${st.first_name} ${g(st, 'קרא', 'קראה', 'קרא/ה')} היום? לוחצים כאן 📖`)))),
+          h('span', { class: 'add-sub' }, `${st.first_name} ${g(st, 'קרא', 'קראה', 'קרא/ה')} היום? לוחצים כאן`)))),
     h('section', { class: 'fam-hero' },
-      h('div', { class: 'fam-hello' }, `שלום למשפחה של ${st.first_name} 👋`),
-      h('h1', {}, `כרטיס הקריאה של ${st.first_name}`),
+      heroRankBadgeMount,
+      h('h1', {}, `ספר הקריאה של ${st.first_name}`),
       h('p', { class: 'encourage' }, encouragement(st, stats)),
+      heroRankMeterMount,
       heroActionMount),
     practiceMount,
     weekCard(st, stats, readings),

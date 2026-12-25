@@ -32,6 +32,90 @@ function mount(el, ...children) {
   el.replaceChildren(...children.flat(Infinity).filter((c) => c !== null && c !== undefined && c !== false));
 }
 
+const SVGNS = 'http://www.w3.org/2000/svg';
+function svgEl(tag, attrs = {}, ...children) {
+  const el = document.createElementNS(SVGNS, tag);
+  for (const [k, v] of Object.entries(attrs)) if (v !== undefined && v !== null) el.setAttribute(k, v);
+  for (const c of children.flat(Infinity)) if (c != null && c !== false) el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  return el;
+}
+
+const GAME_ICON_PATHS = {
+  builder: [() => svgEl('path', { d: 'M14 4a2 2 0 1 1 0 4h4v4a2 2 0 1 1 0 4v4H4v-4a2 2 0 1 0 0-4V8h6a2 2 0 1 1 4-4z' })],
+  missing_vowel: [() => svgEl('circle', { cx: '12', cy: '12', r: '9' }), () => svgEl('circle', { cx: '12', cy: '12', r: '5' }), () => svgEl('circle', { cx: '12', cy: '12', r: '1.5', fill: 'currentColor' })],
+  impostor: [() => svgEl('circle', { cx: '11', cy: '11', r: '7' }), () => svgEl('path', { d: 'M20 20l-4.2-4.2M11 8v3M11 14h.01' })],
+  flash: [() => svgEl('polygon', { points: '13 2 3 14 12 14 11 22 21 10 12 10 13 2' })],
+  word_hunter: [() => svgEl('rect', { x: '3', y: '3', width: '7', height: '7', rx: '2' }), () => svgEl('rect', { x: '14', y: '3', width: '7', height: '7', rx: '2' }), () => svgEl('rect', { x: '3', y: '14', width: '7', height: '7', rx: '2' }), () => svgEl('circle', { cx: '17.5', cy: '17.5', r: '3.5' })],
+  memory: [() => svgEl('rect', { x: '4', y: '4', width: '11', height: '14', rx: '2' }), () => svgEl('path', { d: 'M9 18v2a2 2 0 0 0 2 2h7a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3' })],
+  unvocalized: [() => svgEl('rect', { x: '5', y: '11', width: '14', height: '10', rx: '2' }), () => svgEl('path', { d: 'M8 11V7a4 4 0 0 1 7.4-2' })],
+  fluency_grid: [() => svgEl('circle', { cx: '12', cy: '13', r: '8' }), () => svgEl('path', { d: 'M12 9v4l2.5 2M9 2h6' })],
+  pyramid: [() => svgEl('path', { d: 'M12 3 3 20h18L12 3zM7.5 12h9M5.5 16h13' })],
+  sentences: [() => svgEl('path', { d: 'M2 5.5A2.5 2.5 0 0 1 4.5 3H11v17H4.5A2.5 2.5 0 0 0 2 22V5.5z' }), () => svgEl('path', { d: 'M22 5.5A2.5 2.5 0 0 0 19.5 3H13v17h6.5a2.5 2.5 0 0 1 2.5 2V5.5z' })],
+  sound_on: [() => svgEl('polygon', { points: '11 5 6 9 2 9 2 15 6 15 11 19 11 5' }), () => svgEl('path', { d: 'M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13' })],
+  sound_off: [() => svgEl('polygon', { points: '11 5 6 9 2 9 2 15 6 15 11 19 11 5' }), () => svgEl('path', { d: 'M22 9l-6 6M16 9l6 6' })],
+};
+
+function gameSvgIcon(key, size = 20) {
+  const parts = GAME_ICON_PATHS[key] || GAME_ICON_PATHS.builder;
+  return svgEl('svg', {
+    viewBox: '0 0 24 24',
+    width: String(size),
+    height: String(size),
+    'aria-hidden': 'true',
+    fill: 'none',
+    stroke: 'currentColor',
+    'stroke-width': '2',
+    'stroke-linecap': 'round',
+    'stroke-linejoin': 'round',
+  }, parts.map((fn) => fn()));
+}
+
+let soundMuted = false;
+try { soundMuted = localStorage.getItem('rc_sound_off') === '1'; } catch { /* private mode */ }
+function setSoundMuted(next) {
+  soundMuted = !!next;
+  try { localStorage.setItem('rc_sound_off', soundMuted ? '1' : '0'); } catch { /* ignore */ }
+}
+
+function playGameTone(kind) {
+  if (soundMuted || typeof window === 'undefined') return;
+  try {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return;
+    const ctx = new Ctx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    const now = ctx.currentTime;
+    if (kind === 'win' || kind === 'ok') {
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(523.25, now);
+      osc.frequency.setValueAtTime(659.25, now + 0.08);
+      osc.frequency.setValueAtTime(kind === 'win' ? 1046.5 : 783.99, now + 0.16);
+      gain.gain.setValueAtTime(0.06, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + (kind === 'win' ? 0.42 : 0.3));
+      osc.start(now);
+      osc.stop(now + (kind === 'win' ? 0.44 : 0.32));
+    } else if (kind === 'try') {
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(240, now);
+      osc.frequency.setValueAtTime(200, now + 0.08);
+      gain.gain.setValueAtTime(0.045, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+      osc.start(now);
+      osc.stop(now + 0.18);
+    } else {
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(460, now);
+      gain.gain.setValueAtTime(0.04, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+      osc.start(now);
+      osc.stop(now + 0.09);
+    }
+  } catch { /* ignore audio restrictions */ }
+}
+
 const g = (st, m, f, both = `${m}/${f}`) => (st?.gender === 'f' ? f : st?.gender === 'm' ? m : both);
 const fmtSec = (ms) => `${(ms / 1000).toFixed(1)} שנ׳`;
 
@@ -78,16 +162,16 @@ export function rankBanner(points = 0, gender = null) {
 }
 
 export const GAME_META = [
-  { key: 'builder', icon: '🧩', short: 'בנאי מילים', title: 'בנאי המילים', sub: 'מרכיבים מילה מחלקים ומתגברים על מסיחים', reward: 15, unit: 'למילה', scales: true },
-  { key: 'missing_vowel', icon: '🎯', short: 'התנועה החסרה', title: 'התנועה החסרה', sub: 'משלימים את האות והניקוד המדויק', reward: 20, unit: 'למילה', scales: true },
-  { key: 'impostor', icon: '🕵️‍♂️', short: 'המתחזה', title: 'מצאו את המתחזה', sub: 'מזהים מילה אחת עם ניקוד שונה', reward: 20, unit: 'למילה', scales: true },
-  { key: 'flash', icon: '⚡', short: 'בזק', title: 'קריאת בזק', sub: 'זיהוי מהיר ומדויק בין מילים כמעט זהות', reward: 20, unit: 'למילה', scales: true },
-  { key: 'word_hunter', icon: '🫧', short: 'צייד מילים', title: 'צייד המילים', sub: 'מוצאים את כל המופעים של המילה בלוח', reward: 20, unit: 'ללוח', scales: true },
-  { key: 'memory', icon: '🧠', short: 'זיכרון', title: 'משחק הזיכרון', sub: 'התאמת זוגות (במאתגר: מילה מול הברות!)', reward: 15, unit: 'לזוג', scales: true },
-  { key: 'unvocalized', icon: '🔓', short: 'בלי ניקוד', title: 'ממנוקד לבלי ניקוד', sub: 'מחברים כל מילה לצורה שלה בלי ניקוד', reward: 20, unit: 'לזוג', scales: true },
-  { key: 'fluency_grid', icon: '⏱️', short: 'לוח שטף', title: 'לוח שטף מהיר', sub: 'קריאה חוזרת עם שעון ושבירת שיא אישי', reward: 30, unit: 'לסיבוב', scales: true },
-  { key: 'pyramid', icon: '🔺', short: 'פירמידה', title: 'פירמידת המשפט', sub: 'קוראים משפט מרכזי מהטקסט מילה אחרי מילה', reward: 25, unit: 'למשפט', scales: true },
-  { key: 'sentences', icon: '📖', short: 'משפטים מהסיפור', title: 'משפטים מהסיפור', sub: 'השלמה וסידור משפטים אמיתיים מהטקסט', reward: 25, unit: 'למשפט', scales: true },
+  { key: 'builder', tone: '', icon: '🧩', short: 'בנאי מילים', title: 'בנאי המילים', sub: 'מרכיבים מילה מחלקים ומתגברים על מסיחים', reward: 15, unit: 'למילה', scales: true },
+  { key: 'missing_vowel', tone: 'tone-coral', icon: '🎯', short: 'התנועה החסרה', title: 'התנועה החסרה', sub: 'משלימים את האות והניקוד המדויק', reward: 20, unit: 'למילה', scales: true },
+  { key: 'impostor', tone: 'tone-coral', icon: '🕵️‍♂️', short: 'המתחזה', title: 'מצאו את המתחזה', sub: 'מזהים מילה אחת עם ניקוד שונה', reward: 20, unit: 'למילה', scales: true },
+  { key: 'flash', tone: '', icon: '⚡', short: 'בזק', title: 'קריאת בזק', sub: 'זיהוי מהיר ומדויק בין מילים כמעט זהות', reward: 20, unit: 'למילה', scales: true },
+  { key: 'word_hunter', tone: 'tone-navy', icon: '🫧', short: 'צייד מילים', title: 'צייד המילים', sub: 'מוצאים את כל המופעים של המילה בלוח', reward: 20, unit: 'ללוח', scales: true },
+  { key: 'memory', tone: 'tone-navy', icon: '🧠', short: 'זיכרון', title: 'משחק הזיכרון', sub: 'התאמת זוגות (במאתגר: מילה מול הברות!)', reward: 15, unit: 'לזוג', scales: true },
+  { key: 'unvocalized', tone: 'tone-navy', icon: '🔓', short: 'בלי ניקוד', title: 'ממנוקד לבלי ניקוד', sub: 'מחברים כל מילה לצורה שלה בלי ניקוד', reward: 20, unit: 'לזוג', scales: true },
+  { key: 'fluency_grid', tone: 'tone-olive', icon: '⏱️', short: 'לוח שטף', title: 'לוח שטף מהיר', sub: 'קריאה חוזרת עם שעון ושבירת שיא אישי', reward: 30, unit: 'לסיבוב', scales: true },
+  { key: 'pyramid', tone: 'tone-olive', icon: '🔺', short: 'פירמידה', title: 'פירמידת המשפט', sub: 'קוראים משפט מרכזי מהטקסט מילה אחרי מילה', reward: 25, unit: 'למשפט', scales: true },
+  { key: 'sentences', tone: 'tone-olive', icon: '📖', short: 'משפטים מהסיפור', title: 'משפטים מהסיפור', sub: 'השלמה וסידור משפטים אמיתיים מהטקסט', reward: 25, unit: 'למשפט', scales: true },
 ];
 
 /** Returns only games that make sense for this student's active words and real text pyramid sentences. */
@@ -107,7 +191,7 @@ export function availableGamesFor(activeWords = [], pyramidSentences = []) {
 
 // ---------- Student Card Section (/p/<token>) ----------
 
-export function practiceStationCard({ student, practice, onStart }) {
+export function practiceStationCard({ student, practice, onStart, showRank = true }) {
   const words = practice?.words || [];
   const activeWords = words.filter((w) => w.status === 'active');
   const masteredWords = words.filter((w) => w.status === 'mastered');
@@ -131,12 +215,12 @@ export function practiceStationCard({ student, practice, onStart }) {
           type: 'button', role: 'radio', 'aria-checked': String(!isChallenge),
           class: !isChallenge ? 'on' : '',
           onclick: () => { difficulty = 'normal'; render(); },
-        }, '⭐ רגיל'),
+        }, 'רגיל'),
         h('button', {
           type: 'button', role: 'radio', 'aria-checked': String(isChallenge),
           class: isChallenge ? 'on challenge' : 'challenge',
           onclick: () => { difficulty = 'challenge'; render(); },
-        }, '🔥 מאתגר (×2 נקודות!)')),
+        }, 'מאתגר ×2')),
     ) : null;
 
     const deck = activeWords.length ? h('div', { class: 'pw-deck', dir: 'rtl' },
@@ -152,21 +236,28 @@ export function practiceStationCard({ student, practice, onStart }) {
       games.map((gm) => {
         const mult = isChallenge && gm.scales ? 2 : 1;
         const pts = gm.reward * mult;
+        const recText = gm.key === 'fluency_grid' && stats.best_grid_ms
+          ? `שיא אישי: ${fmtSec(stats.best_grid_ms)}`
+          : gm.key === 'pyramid' && stats.best_pyramid_ms
+            ? `שיא אישי: ${fmtSec(stats.best_pyramid_ms)}`
+            : null;
         return h('button', {
           type: 'button',
-          class: `pw-game-tile pw-game-${gm.key}${isChallenge && gm.scales ? ' challenge' : ''}`,
+          class: ['pw-game-tile', gm.tone, `pw-game-${gm.key}`, isChallenge && gm.scales ? 'challenge' : ''].filter(Boolean).join(' '),
           onclick: () => onStart(gm.key, null, difficulty),
         },
-        h('span', { class: 'pw-game-icon', 'aria-hidden': 'true' }, gm.icon),
+        h('div', { class: 'pw-game-top' },
+          h('span', { class: 'pw-game-ic', 'aria-hidden': 'true' }, gameSvgIcon(gm.key, 20)),
+          h('span', { class: 'pw-game-reward' }, `+${pts} נק׳${mult === 2 ? ' · ×2' : ''}`)),
         h('span', { class: 'pw-game-body' },
           h('strong', {}, gm.title),
           h('span', { class: 'pw-game-sub' }, gm.sub),
-          h('span', { class: 'pw-game-reward' }, `+${pts} נק׳ ${gm.unit}${mult === 2 ? ' · 🔥×2' : ''}`)));
+          recText ? h('span', { class: 'pw-game-rec' }, recText) : null));
       })) : null;
 
     const recordsLine = (stats.best_grid_ms || stats.best_pyramid_ms) ? h('div', { class: 'pw-records small' },
-      stats.best_grid_ms ? h('span', { class: 'pw-rec-pill' }, `⏱️ שיא לוח שטף: ${fmtSec(stats.best_grid_ms)}`) : null,
-      stats.best_pyramid_ms ? h('span', { class: 'pw-rec-pill pw-rec-pyr' }, `🔺 שיא פירמידה: ${fmtSec(stats.best_pyramid_ms)}`) : null) : null;
+      stats.best_grid_ms ? h('span', { class: 'pw-rec-pill' }, `שיא לוח שטף: ${fmtSec(stats.best_grid_ms)}`) : null,
+      stats.best_pyramid_ms ? h('span', { class: 'pw-rec-pill pw-rec-pyr' }, `שיא פירמידה: ${fmtSec(stats.best_pyramid_ms)}`) : null) : null;
 
     const masteredShelf = masteredWords.length ? h('details', { class: 'pw-mastered-shelf' },
       h('summary', {}, `🏆 מילים ש${student.first_name} כבר ${g(student, 'שלט', 'שלטה', 'שלט/ה')} בהן (${masteredWords.length})`),
@@ -174,20 +265,20 @@ export function practiceStationCard({ student, practice, onStart }) {
         h('span', { class: 'pw-word-pill-text' }, w.word), starsBar(3))))) : null;
 
     const headerPill = activeWords.length
-      ? `${activeWords.length} מילים לאימון`
-      : pyramidSentences.length ? '🔺 פירמידה מהטקסט' : null;
+      ? `${activeWords.length} מילים פעילות`
+      : pyramidSentences.length ? 'פירמידה מהטקסט' : null;
 
     mount(section,
       h('div', { class: 'row spread' },
-        h('h2', {}, `✨ אימון הקריאה של ${student.first_name}`),
+        h('h2', {}, 'אולפן המשחקים והמילים'),
         headerPill ? h('span', { class: 'pill' }, headerPill) : null),
-      rankBanner(stats.points, student.gender),
+      showRank ? rankBanner(stats.points, student.gender) : null,
       recordsLine,
       games.length ? [
         h('p', { class: 'muted small pw-intro' },
           activeWords.length
-            ? `הצוות בחר עבור ${student.first_name} מילים ומשפטים לאימון. בוחרים רמת קושי ומשחק כדי לתרגל ולאסוף נקודות!`
-            : `מוכן לתרגול! קוראים את המשפט המרכזי מהטקסט בפירמידה ואוספים נקודות!`),
+            ? `המילים והמשפטים שנבחרו עבור ${student.first_name}. בוחרים מילה או משחק ומתחילים לתרגל.`
+            : 'מוכן לתרגול! קוראים את המשפט המרכזי מהטקסט בפירמידה ואוספים נקודות.'),
         diffToggle,
         deck,
         gamesGrid,
@@ -221,14 +312,18 @@ export function openPracticeStudio({
     if (activeInterval) { clearInterval(activeInterval); activeInterval = null; }
   };
 
-  const root = h('div', { class: 'pw-studio' });
+  const root = h('div', { class: `pw-studio${isChallenge() ? ' is-challenge' : ''}` });
   openModal(root);
 
   const modalEl = root.closest('dialog');
-  if (modalEl) modalEl.addEventListener('close', clearTimers, { once: true });
+  if (modalEl) {
+    modalEl.classList.add('pw-studio-dialog');
+    modalEl.addEventListener('close', clearTimers, { once: true });
+  }
 
   function launch(gameKey, startWordId = null) {
     clearTimers();
+    root.classList.toggle('is-challenge', isChallenge());
     const valid = games.some((gm) => gm.key === gameKey) ? gameKey : games[0].key;
     if (valid === 'missing_vowel') renderMissingVowel();
     else if (valid === 'impostor') renderImpostor();
@@ -244,48 +339,72 @@ export function openPracticeStudio({
 
   function studioHeader(gameKey, stepIndex, totalSteps, livePoints) {
     const meta = games.find((m) => m.key === gameKey) || games[0];
-    const bar = h('span');
-    bar.style.setProperty('width', `${Math.round(((stepIndex + 1) / Math.max(1, totalSteps)) * 100)}%`);
     const mult = isChallenge() && meta.scales ? 2 : 1;
 
-    const activityNav = h('div', { class: 'pw-studio-nav', role: 'tablist', 'aria-label': 'בחירת משחק' },
+    const activityNav = games.length > 1 ? h('div', { class: 'pw-studio-nav', role: 'tablist', 'aria-label': 'בחירת משחק' },
       games.map((gm) => h('button', {
         type: 'button',
         role: 'tab',
         'aria-selected': String(gm.key === gameKey),
         class: gm.key === gameKey ? 'on' : '',
-        onclick: () => { if (gm.key !== gameKey) launch(gm.key); },
-      }, `${gm.icon} ${gm.short}`)));
+        onclick: () => { if (gm.key !== gameKey) { playGameTone('tap'); launch(gm.key); } },
+      }, gm.short))) : null;
 
     const diffSwitch = h('div', { class: 'pw-diff-switch pw-diff-compact', role: 'radiogroup', 'aria-label': 'רמת קושי' },
       h('button', {
         type: 'button', role: 'radio', 'aria-checked': String(!isChallenge()),
         class: !isChallenge() ? 'on' : '',
-        onclick: () => { if (isChallenge()) { currentDifficulty = 'normal'; launch(gameKey); } },
-      }, '⭐ רגיל'),
+        onclick: () => { if (isChallenge()) { currentDifficulty = 'normal'; playGameTone('tap'); launch(gameKey); } },
+      }, 'רגיל'),
       h('button', {
         type: 'button', role: 'radio', 'aria-checked': String(isChallenge()),
         class: isChallenge() ? 'on challenge' : 'challenge',
-        onclick: () => { if (!isChallenge()) { currentDifficulty = 'challenge'; launch(gameKey); } },
-      }, '🔥 מאתגר ×2'));
+        onclick: () => { if (!isChallenge()) { currentDifficulty = 'challenge'; playGameTone('tap'); launch(gameKey); } },
+      }, 'מאתגר ×2'));
+
+    const soundBtn = h('button', {
+      type: 'button',
+      class: `pw-icon-btn${soundMuted ? ' muted-off' : ''}`,
+      title: soundMuted ? 'הפעלת צלילי משחק' : 'השתקת צלילי משחק',
+      'aria-label': soundMuted ? 'הפעלת צלילי משחק' : 'השתקת צלילי משחק',
+      onclick: (e) => {
+        setSoundMuted(!soundMuted);
+        const btn = e.currentTarget;
+        btn.classList.toggle('muted-off', soundMuted);
+        btn.replaceChildren(gameSvgIcon(soundMuted ? 'sound_off' : 'sound_on', 17));
+        if (!soundMuted) playGameTone('tap');
+      },
+    }, gameSvgIcon(soundMuted ? 'sound_off' : 'sound_on', 17));
+
+    let progressEl;
+    if (totalSteps > 1 && totalSteps <= 12) {
+      progressEl = h('div', { class: 'pw-step-dots', 'aria-hidden': 'true' },
+        Array.from({ length: totalSteps }, (_, i) => h('i', { class: i < stepIndex ? 'done' : i === stepIndex ? 'now' : '' })));
+    } else {
+      const bar = h('span');
+      bar.style.setProperty('width', `${Math.round(((stepIndex + 1) / Math.max(1, totalSteps)) * 100)}%`);
+      progressEl = h('div', { class: 'pw-step-bar' }, bar);
+    }
 
     return h('div', { class: 'pw-studio-head' },
-      h('div', { class: 'row spread' },
+      h('div', { class: 'pw-studio-bar' },
         h('div', { class: 'pw-studio-title' },
-          h('span', {}, meta.icon),
+          h('span', { class: 'pw-game-ic', 'aria-hidden': 'true' }, gameSvgIcon(meta.key, 19)),
           h('strong', {}, meta.title)),
-        h('div', { class: 'row' },
+        h('div', { class: 'pw-studio-actions' },
           diffSwitch,
           h('span', { class: 'pw-live-pts' }, `⭐ +${livePoints * mult}`),
-          h('button', { type: 'button', class: 'pw-close', 'aria-label': 'סגירה', onclick: () => { clearTimers(); closeModal(); } }, '✕'))),
+          soundBtn,
+          h('button', { type: 'button', class: 'pw-close', 'aria-label': 'חזרה לכרטיס', onclick: () => { clearTimers(); closeModal(); } }, 'חזרה ✕'))),
       activityNav,
       h('div', { class: 'pw-step-meta' },
         h('span', { class: 'small muted' }, `שלב ${stepIndex + 1} מתוך ${totalSteps}`),
-        h('div', { class: 'pw-step-bar' }, bar)));
+        progressEl));
   }
 
   async function finishRound(gameKey, results, extra = {}) {
     clearTimers();
+    playGameTone('win');
     const correctCount = results.filter((r) => r.correct).length;
     root.replaceChildren(h('div', { class: 'pw-loading' }, '✨ שומר נקודות והתקדמות…'));
     let saved = null;
@@ -381,6 +500,7 @@ export function openPracticeStudio({
               class: `pw-tile${used ? ' used' : ''}${hideAsDistractor ? ' distractor-out' : ''}`,
               disabled: used || solved,
               onclick: () => {
+                playGameTone('tap');
                 chosen.push(tile);
                 feedback = null;
                 if (chosen.length === puz.pieces.length) checkAnswer();
@@ -432,6 +552,7 @@ export function openPracticeStudio({
         const usedDistractor = chosen.some((c) => c.distractor);
         if (built === puz.word && !usedDistractor) {
           solved = true;
+          playGameTone('ok');
           const pts = 15 + (firstTry ? 5 : 0);
           livePoints += pts;
           results.push({ word_id: puz.wordId, correct: true, first_try: firstTry });
@@ -440,6 +561,7 @@ export function openPracticeStudio({
           speakHebrew(puz.word);
         } else {
           firstTry = false;
+          playGameTone('try');
           feedback = {
             ok: false,
             msg: usedDistractor
@@ -489,12 +611,14 @@ export function openPracticeStudio({
                 onclick: () => {
                   if (isCorrect) {
                     solved = true;
+                    playGameTone('ok');
                     const pts = 20 + (firstTry ? 5 : 0);
                     livePoints += pts;
                     results.push({ word_id: puz.wordId, correct: true, first_try: firstTry });
                     speakHebrew(puz.word);
                   } else {
                     firstTry = false;
+                    playGameTone('try');
                     triedWrong.add(opt);
                   }
                   draw();
@@ -545,10 +669,12 @@ export function openPracticeStudio({
                 onclick: () => {
                   if (card.isImpostor) {
                     solved = true;
+                    playGameTone('ok');
                     livePoints += 20;
                     results.push({ word_id: puz.wordId, correct: true, first_try: firstTry });
                   } else {
                     firstTry = false;
+                    playGameTone('try');
                     triedWrong.add(card.id);
                   }
                   draw();
@@ -632,12 +758,14 @@ export function openPracticeStudio({
                 onclick: () => {
                   if (isCorrect) {
                     phase = 'done';
+                    playGameTone('ok');
                     livePoints += 20;
                     streak = firstTry ? streak + 1 : 1;
                     results.push({ word_id: entry.id, correct: true, first_try: firstTry });
                     speakHebrew(entry.word);
                   } else {
                     firstTry = false;
+                    playGameTone('try');
                     streak = 0;
                     triedWrong.add(opt);
                   }
@@ -1011,10 +1139,12 @@ export function openPracticeStudio({
       const pyr = pyramids[selectedIdx];
       startClockIfNeeded();
       if (step < pyr.steps.length - 1) {
+        playGameTone('tap');
         step++;
         draw();
       } else {
         clearTimers();
+        playGameTone('ok');
         const elapsed = Math.max(1000, Date.now() - startedAt);
         if (round === 1) {
           round1Ms = elapsed;

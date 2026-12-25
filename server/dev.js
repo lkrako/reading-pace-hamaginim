@@ -49,7 +49,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const securityHeaders = vercel.headers[0].headers;
   const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
     '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png',
-    '.webmanifest': 'application/manifest+json' };
+    '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json' };
 
   http.createServer((req, res) => {
     for (const { key, value } of securityHeaders) if (key !== 'Strict-Transport-Security') res.setHeader(key, value);
