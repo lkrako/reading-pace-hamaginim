@@ -1485,9 +1485,16 @@ async function dashboard() {
   const quiet = active.filter((st) => { const a = daysAgo(st.stats.last_read_on); return a === null || a > 4; }).length;
 
   $app.replaceChildren(
-    h('div', { class: 'row spread dash-head' }, h('h1', {}, 'כרטיסי קריאה'),
-      h('div', { class: 'row' }, h('a', { class: 'btn', href: '#/attention' }, '♡ למי כדאי לשים לב השבוע?'),
-        h('button', { class: 'primary', onclick: () => studentForm(null, (r) => { location.hash = `#/student/${r.id}`; }) }, '+ תלמיד/ה חדש/ה'))),
+    h('section', { class: 'staff-hero' },
+      h('div', { class: 'row spread' },
+        h('div', {},
+          h('div', { class: 'fam-rank-badge-wrap' },
+            h('span', { class: 'fam-rank-pill' }, 'בית ספר המגינים · סביבת צוות')),
+          h('h1', {}, 'כרטיסי קריאה'),
+          h('p', { class: 'staff-hero-sub' }, `${active.length} תלמידים פעילים · ${readThisWeek} קראו השבוע · ${metGoal} עמדו ביעד`)),
+        h('div', { class: 'staff-hero-actions' },
+          h('a', { class: 'cta-secondary', href: '#/attention' }, '♡ למי כדאי לשים לב השבוע?'),
+          h('button', { class: 'cta', onclick: () => studentForm(null, (r) => { location.hash = `#/student/${r.id}`; }) }, '+ תלמיד/ה חדש/ה')))),
     h('div', { class: 'stats' },
       h('div', { class: 'stat' }, h('div', { class: 'label' }, 'תלמידים פעילים'), h('div', { class: 'value' }, active.length)),
       h('div', { class: 'stat' }, h('div', { class: 'label' }, 'קראו השבוע'), h('div', { class: 'value' }, readThisWeek)),
@@ -1511,6 +1518,7 @@ function parentLinkSection(st) {
     const message = `שלום, זה הקישור האישי לכרטיס הקריאה של ${st.first_name}. כאן אפשר לרשום כל פעם ש${st.first_name} קורא/ת בקול ולעקוב אחרי ההתקדמות:\n${url}`;
     body.replaceChildren(
       h('div', { class: 'linkbox' }, input,
+        h('a', { class: 'btn primary-link', href: url, target: '_blank', rel: 'noopener noreferrer' }, 'פתיחת כרטיס התלמיד ↗'),
         h('button', { onclick: async () => { await navigator.clipboard.writeText(url); toast('הקישור הועתק'); } }, 'העתקה'),
         h('a', { class: 'btn', href: `https://wa.me/?text=${encodeURIComponent(message)}`, target: '_blank', rel: 'noopener noreferrer' }, 'שליחה בוואטסאפ')),
       h('div', { class: 'row' },
@@ -1673,18 +1681,28 @@ async function studentView(id, { prevEarned = null, promptReading = null } = {})
       reload(hasMarks ? { promptReading: saved } : {});
     },
   });
+  const stRank = rankForPoints(practice?.stats?.points || 0, st.gender);
+  const openFamilyCard = async () => {
+    try {
+      const { token } = await api('GET', `/api/students/${st.id}/parent-link`);
+      window.open(`${location.origin}/p/${token}`, '_blank', 'noopener,noreferrer');
+    } catch (e) { toast(e.message || 'לא ניתן לפתוח את כרטיס התלמיד'); }
+  };
   $app.replaceChildren(
     h('p', {}, h('a', { href: '#/' }, '→ חזרה לכל התלמידים')),
-    h('section', { class: 'card' },
+    h('section', { class: 'staff-hero' },
       h('div', { class: 'row spread' },
         h('div', {},
+          h('div', { class: 'fam-rank-badge-wrap' },
+            h('span', { class: 'fam-rank-pill' }, `${stRank.icon} דרגה ${stRank.level} · ${stRank.title}`)),
           h('h1', {}, fullName(st), st.active ? null : h('span', { class: 'badge warn' }, ' לא פעיל/ה')),
-          h('div', { class: 'muted' }, [st.grade && `שכבה ${st.grade}`, st.class_name && `כיתה ${st.class_name}`,
+          h('p', { class: 'staff-hero-sub' }, [st.grade && `שכבה ${st.grade}`, st.class_name && `כיתה ${st.class_name}`,
             st.wcpm_goal && `יעד קצב ${st.wcpm_goal}`, st.weekly_minutes_goal && `יעד שבועי ${st.weekly_minutes_goal} דק׳`].filter(Boolean).join(' · ')),
-          st.notes ? h('p', { class: 'small' }, '📝 ', st.notes) : null),
-        h('div', { class: 'row' },
-          h('button', { onclick: () => studentForm(st, reload) }, 'עריכת פרטים'),
-          h('button', { class: 'primary', onclick: add }, '+ רישום קריאה')))),
+          st.notes ? h('p', { class: 'staff-hero-note' }, '📝 ', st.notes) : null),
+        h('div', { class: 'staff-hero-actions' },
+          st.active ? h('button', { type: 'button', class: 'cta-secondary', onclick: openFamilyCard }, 'כרטיס התלמיד ↗') : null,
+          h('button', { type: 'button', class: 'cta-secondary', onclick: () => studentForm(st, reload) }, 'עריכת פרטים'),
+          h('button', { type: 'button', class: 'cta', onclick: add }, '+ רישום קריאה')))),
     statTiles(stats),
     studentPracticeSection(st, readings, practice, { onOpenPicker: openPicker, onOpenPyramidPicker: openPyramidPicker, onStartPractice: startPractice, onReload: () => studentView(id) }),
     chartsSection(stats),

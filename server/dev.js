@@ -61,7 +61,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     if (!full.startsWith(publicDir + path.sep) || !fs.existsSync(full) || fs.statSync(full).isDirectory()) {
       res.writeHead(404); return res.end('Not found');
     }
-    res.writeHead(200, { 'Content-Type': types[path.extname(full)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
+    res.writeHead(200, { 'Content-Type': types[path.extname(full)] || 'application/octet-stream', 'Cache-Control': 'no-store' });
     if (file === 'index.html') return res.end(renderDevPage(fs.readFileSync(full, 'utf8')));
     fs.createReadStream(full).pipe(res);
   }).listen(port, () => console.log(`http://localhost:${port}`));
