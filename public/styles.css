@@ -464,6 +464,13 @@ body.family .topbar { position: static; }
 .mw.err-phrase.p-end { border-start-end-radius: 8px; border-end-end-radius: 8px; }
 .mw.p-pending { outline: 2px dashed #f97316; }
 .mw .bad-letter { color: #7c3aed; background: #ede9fe; border-radius: 4px; text-decoration: underline 3px #7c3aed; text-underline-offset: 6px; }
+.mw .err-repeat {
+  display: inline-flex; align-items: center; justify-content: center;
+  font-family: "Rubik", "Assistant", system-ui, sans-serif; font-size: .7rem; font-weight: 800; line-height: 1;
+  min-width: 1.15rem; height: 1.15rem; padding: 0 .28rem; border-radius: 999px;
+  background: #dc2626; color: #fff; vertical-align: super; margin-inline-start: .14rem;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .2); user-select: none;
+}
 .mw.unread { opacity: .35; }
 .mw.end-here { outline: 3px solid #0ea5e9; }
 .vowel-box { background: #faf5ff; border: 1px solid #ddd6fe; border-radius: 12px; padding: .6rem; display: grid; gap: .4rem; }

@@ -11,7 +11,7 @@ import {
   FLUENCY, COMPREHENSION, ENJOYMENT,
 } from '/scales.js';
 import { TIERS, computeAchievements, earnedIds, earnedCount, totalLevels, maxStreak } from '/achievements.js';
-import { tokenizeText, letterClusters, summarizeMarks } from '/text-tools.js';
+import { tokenizeText, letterClusters, summarizeMarks, countPriorWordErrors, computeWordErrorCounts } from '/text-tools.js';
 import { ATTENTION_CATEGORIES, ATTENTION_PRIORITIES, ATTENTION_STATUSES } from '/attention.js';
 import { createVisitReporter } from '/family-visits.js';
 import { analyzeWord, cleanHebrewWord, extractSentenceForWord, extractSentences, stripNikud } from '/hebrew-words.js';
@@ -218,7 +218,7 @@ function readingsTable(readings, { canEdit, onEdit, onDelete, onPickWords, showW
       h('td', {}, r.minutes),
       h('td', {}, r.book_title || '—', r.pages ? h('div', { class: 'muted small' }, `${r.pages} עמ׳`) : null,
         r.text_id && r.reading_marks ? h('div', { class: 'row' },
-          h('button', { class: 'link small', onclick: () => reviewReading(r, { onPickWords }).catch((e) => toast(e.message)) }, '📄 צפייה בסימונים'),
+          h('button', { class: 'link small', onclick: () => reviewReading(r, { readings, onPickWords }).catch((e) => toast(e.message)) }, '📄 צפייה בסימונים'),
           onPickWords ? h('button', { class: 'link small', onclick: () => onPickWords(r) }, '✨ מילים לאימון') : null) : null),
       h('td', {}, r.wcpm != null
         ? [h('strong', {}, r.wcpm), h('div', { class: 'muted small' }, `${r.timed_words} מילים · ${r.errors ?? 0} שגיאות`)]
@@ -350,8 +350,9 @@ const MARK_MODES = [
 /**
  * Interactive text: shows the text large; the teacher marks errors by mode.
  * state = { end: number|null, marks: [] } is mutated; onChange() after each change. readOnly for review.
+ * priorErrorCounts: Map<normalizedWord, number> from earlier readings of the same text by this student.
  */
-function textMarker(text, state, { onChange, readOnly = false } = {}) {
+function textMarker(text, state, { onChange, readOnly = false, priorErrorCounts = new Map() } = {}) {
   const tokens = tokenizeText(text);
   const wordEls = [];
   let mode = 'w', phraseStart = null;
@@ -413,6 +414,7 @@ function textMarker(text, state, { onChange, readOnly = false } = {}) {
 
   function paint() {
     const last = state.end ?? Infinity;
+    const repeatCounts = computeWordErrorCounts(text, state, priorErrorCounts);
     wordEls.forEach((el, i) => {
       const wordErr = state.marks.some((m) => m.t === 'w' && m.i === i);
       const phrase = phraseAt(i);
@@ -420,9 +422,24 @@ function textMarker(text, state, { onChange, readOnly = false } = {}) {
       el.className = ['mw', wordErr && 'err-word', phrase && 'err-phrase', phrase?.i === i && 'p-start', phrase?.j === i && 'p-end',
         vowels.length && 'err-vowel', i > last && 'unread', i === state.end && 'end-here', i === phraseStart && 'p-pending']
         .filter(Boolean).join(' ');
+      const errNum = repeatCounts.get(i) || 0;
+      const badge = errNum >= 2
+        ? h('sup', {
+          class: 'err-repeat',
+          title: `שגיאה ${errNum} במילה זו בטקסט הזה`,
+          'aria-label': `שגיאה ${errNum} במילה זו`,
+        }, String(errNum))
+        : null;
       if (vowels.length) {
-        el.replaceChildren(...letterClusters(el._text).map((cl, c) => (vowels.includes(c) ? h('span', { class: 'bad-letter' }, cl) : cl)));
-      } else el.textContent = el._text;
+        el.replaceChildren(
+          ...letterClusters(el._text).map((cl, c) => (vowels.includes(c) ? h('span', { class: 'bad-letter' }, cl) : cl)),
+          ...(badge ? [badge] : []),
+        );
+      } else if (badge) {
+        el.replaceChildren(el._text, badge);
+      } else {
+        el.textContent = el._text;
+      }
     });
     help.textContent = MARK_MODES.find((m) => m.key === mode).help + (mode === 'p' && phraseStart !== null ? ' – עכשיו לוחצים על המילה האחרונה' : '');
   }
@@ -433,18 +450,33 @@ function textMarker(text, state, { onChange, readOnly = false } = {}) {
     view, vowelBox);
 }
 
+/** Returns reading_marks from earlier readings of the same text by this student (excluding the reading being edited/viewed). */
+function priorMarksForText(readings = [], textId, currentReading = null) {
+  if (!textId || !Array.isArray(readings)) return [];
+  return readings
+    .filter((r) => {
+      if (String(r.text_id) !== String(textId) || !r.reading_marks) return false;
+      if (!currentReading?.id) return true;
+      if (r.id === currentReading.id) return false;
+      return String(r.read_on) < String(currentReading.read_on)
+        || (String(r.read_on) === String(currentReading.read_on) && r.id < currentReading.id);
+    })
+    .map((r) => r.reading_marks);
+}
+
 /** Modal to review the marks saved on a reading (staff). */
-async function reviewReading(r, { onPickWords } = {}) {
+async function reviewReading(r, { readings = [], onPickWords } = {}) {
   const { text } = await api('GET', `/api/texts/${r.text_id}`);
   let state = { end: null, marks: [] };
   try { state = JSON.parse(r.reading_marks) || state; } catch { /* ignore */ }
   const sum = summarizeMarks(text.word_count, state);
+  const priorErrorCounts = countPriorWordErrors(text.content, priorMarksForText(readings, r.text_id, r));
   openModal(h('div', { class: 'grid' },
     h('h2', {}, `📄 ${text.title}`),
     h('p', { class: 'muted' }, `${fmtDate(r.read_on)} · ${sum.words} מילים נקראו · ${sum.errors} שגיאות` +
       (r.wcpm != null ? ` · ${r.wcpm} מילים נכונות בדקה` : '')),
     marksLegend(sum.counts),
-    textMarker(text.content, state, { readOnly: true }),
+    textMarker(text.content, state, { readOnly: true, priorErrorCounts }),
     h('div', { class: 'row spread' },
       onPickWords && sum.errors > 0
         ? h('button', { class: 'primary', onclick: () => onPickWords(r, text) }, '✨ בחירת מילים לאימון מהבדיקה')
@@ -460,7 +492,7 @@ function marksLegend(counts) {
 }
 
 /** Staff reading form: school staff (full assessment) or family member (minutes + how it was). */
-function readingForm({ initial = {}, title, onSave }) {
+function readingForm({ initial = {}, readings = [], title, onSave }) {
   const err = errorBox();
   const v = (k, d = '') => initial[k] ?? d;
   const initType = v('listener_type', 'homeroom');
@@ -526,9 +558,10 @@ function readingForm({ initial = {}, title, onSave }) {
       currentText = (await api('GET', `/api/texts/${id}`)).text;
       if (String(id) !== String(initial.text_id)) markState = { end: null, marks: [] };
       if (!bookInput.value || bookInput.dataset.auto) { bookInput.value = currentText.title; bookInput.dataset.auto = '1'; }
+      const priorErrorCounts = countPriorWordErrors(currentText.content, priorMarksForText(readings, currentText.id, initial));
       readerBox.replaceChildren(
         h('p', { class: 'small muted' }, 'התלמיד/ה קוראים מהמסך. תוך כדי הקריאה מסמנים שגיאות. מספר המילים והשגיאות מתעדכנים לבד.'),
-        textMarker(currentText.content, markState, { onChange: applyMarks }),
+        textMarker(currentText.content, markState, { onChange: applyMarks, priorErrorCounts }),
         liveSummary);
       applyMarks();
     } catch (e) { readerBox.replaceChildren(h('p', { class: 'error' }, e.message)); }
@@ -1594,6 +1627,7 @@ async function studentView(id, { prevEarned = null, promptReading = null } = {})
   });
   const add = () => readingForm({
     title: `רישום קריאה – ${fullName(st)}`,
+    readings,
     onSave: async (d) => {
       const { reading: saved } = await api('POST', `/api/students/${id}/readings`, d);
       toast(saved?.auto_practice_added
@@ -1630,7 +1664,7 @@ async function studentView(id, { prevEarned = null, promptReading = null } = {})
         canEdit: () => true,
         onPickWords: (r, text) => openPicker(r, text),
         onEdit: (r) => readingForm({
-          title: 'עריכת רישום', initial: r,
+          title: 'עריכת רישום', initial: r, readings,
           onSave: async (d) => { await api('PUT', `/api/readings/${r.id}`, d); toast('עודכן'); reload(); },
         }),
         onDelete: async (r) => {

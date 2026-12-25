@@ -47,3 +47,78 @@ export function summarizeMarks(total, m = { end: null, marks: [] }) {
   const errors = [...errorWords].filter((i) => i <= last).length;
   return { words, errors, correct: words - errors, errorWords, counts };
 }
+
+/** Normalizes a tokenized word for repeat-error matching (strips nikud and surrounding punctuation/maqaf). */
+export function normalizeMarkWord(raw) {
+  const noMarks = String(raw || '').replace(/[\u0591-\u05C7]/g, '');
+  return noMarks.replace(/^[^\u05D0-\u05EA0-9A-Za-z]+|[^\u05D0-\u05EA0-9A-Za-z]+$/g, '').toLowerCase();
+}
+
+function parseMarkState(raw) {
+  if (!raw) return null;
+  if (typeof raw === 'string') {
+    try { return JSON.parse(raw); } catch { return null; }
+  }
+  return typeof raw === 'object' ? raw : null;
+}
+
+/**
+ * Counts how many times each normalized word was marked with an error across prior readings of the SAME text.
+ * Returns Map<normalizedWord, count>.
+ */
+export function countPriorWordErrors(textContent, priorMarksList = []) {
+  const tokens = tokenizeText(textContent || '');
+  const keyByIndex = new Map();
+  let totalWords = 0;
+  for (const t of tokens) {
+    if (t.word) {
+      totalWords++;
+      keyByIndex.set(t.index, normalizeMarkWord(t.text));
+    }
+  }
+  const counts = new Map();
+  for (const raw of priorMarksList || []) {
+    const state = parseMarkState(raw);
+    if (!state) continue;
+    const last = state.end === null || state.end === undefined ? totalWords - 1 : Math.min(state.end, totalWords - 1);
+    const { errorWords } = summarizeMarks(totalWords, state);
+    for (const idx of errorWords) {
+      if (idx > last) continue;
+      const key = keyByIndex.get(idx);
+      if (key) counts.set(key, (counts.get(key) || 0) + 1);
+    }
+  }
+  return counts;
+}
+
+/**
+ * Computes for each currently marked word index `i` in `currentState` how many times the student has erred on
+ * that word in this text (prior readings of the same text + occurrences up to and including `i` in this reading).
+ * Returns Map<wordIndex, cumulativeErrorCount>.
+ */
+export function computeWordErrorCounts(textContent, currentState = { end: null, marks: [] }, priorCounts = new Map()) {
+  const tokens = tokenizeText(textContent || '');
+  const keyByIndex = new Map();
+  let totalWords = 0;
+  for (const t of tokens) {
+    if (t.word) {
+      totalWords++;
+      keyByIndex.set(t.index, normalizeMarkWord(t.text));
+    }
+  }
+  const last = currentState?.end === null || currentState?.end === undefined
+    ? totalWords - 1
+    : Math.min(currentState.end, totalWords - 1);
+  const { errorWords } = summarizeMarks(totalWords, currentState);
+  const sortedIndices = [...errorWords].filter((idx) => idx <= last).sort((a, b) => a - b);
+  const seenCurrent = new Map();
+  const result = new Map();
+  for (const idx of sortedIndices) {
+    const key = keyByIndex.get(idx);
+    if (!key) continue;
+    const n = (seenCurrent.get(key) || 0) + 1;
+    seenCurrent.set(key, n);
+    result.set(idx, (priorCounts?.get?.(key) || 0) + n);
+  }
+  return result;
+}

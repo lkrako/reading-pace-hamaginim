@@ -1,6 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { tokenizeText, wordCount, letterClusters, summarizeMarks } from '../public/text-tools.js';
+import {
+  tokenizeText, wordCount, letterClusters, summarizeMarks,
+  normalizeMarkWord, countPriorWordErrors, computeWordErrorCounts,
+} from '../public/text-tools.js';
 
 const TEXT = 'יוֹם אֶחָד דִּבֵּר הַיֶּלֶד עִם כָּל־הַחֲבֵרִים שֶׁלּוֹ בַּגַּן,\nוְכֻלָּם צָחֲקוּ – מְאֹד!';
 
@@ -36,4 +39,44 @@ test('errors: a word with several marks counts once; phrase counts each word; wo
 
 test('no end marked = the whole text was read', () => {
   assert.equal(summarizeMarks(12, { end: null, marks: [] }).words, 12);
+});
+
+test('repeat word error counts track repeated errors within the same reading and across prior readings of the same text', () => {
+  const story = 'הַיֶּלֶד רָץ בַּגַּן, הַיֶּלֶד קָפַץ בַּגַּן. הַיֶּלֶד צָחַק!';
+  // Indices: 0:הַיֶּלֶד  1:רָץ  2:בַּגַּן,  3:הַיֶּלֶד  4:קָפַץ  5:בַּגַּן.  6:הַיֶּלֶד  7:צָחַק!
+  assert.equal(normalizeMarkWord('בַּגַּן,'), 'בגן');
+  assert.equal(normalizeMarkWord('בַּגַּן.'), 'בגן');
+
+  // Same reading only (no prior readings): 1st occurrence = 1, 2nd = 2, 3rd = 3; punctuation-insensitive.
+  const firstRun = computeWordErrorCounts(story, {
+    end: null,
+    marks: [
+      { t: 'w', i: 0 },
+      { t: 'v', i: 0, c: 1 }, // same index twice -> still counts once!
+      { t: 'w', i: 2 },       // בַּגַּן,
+      { t: 'v', i: 3, c: 2 }, // 2nd הַיֶּלֶד
+      { t: 'p', i: 5, j: 6 }, // 2nd בַּגַּן. + 3rd הַיֶּלֶד
+    ],
+  });
+  assert.equal(firstRun.get(0), 1);
+  assert.equal(firstRun.get(2), 1);
+  assert.equal(firstRun.get(3), 2);
+  assert.equal(firstRun.get(5), 2);
+  assert.equal(firstRun.get(6), 3);
+
+  // Across prior readings of the same text: prior errors add onto current reading counts!
+  const prior = countPriorWordErrors(story, [
+    JSON.stringify({ end: 5, marks: [{ t: 'w', i: 0 }, { t: 'w', i: 6 }] }), // index 6 is after end=5 -> ignored; הַיֶּלֶד = 1
+    { end: null, marks: [{ t: 'w', i: 3 }, { t: 'w', i: 5 }] },             // הַיֶּלֶד +1 (=2), בַּגַּן +1 (=1)
+  ]);
+  assert.equal(prior.get('הילד'), 2);
+  assert.equal(prior.get('בגן'), 1);
+
+  const secondRun = computeWordErrorCounts(story, {
+    end: null,
+    marks: [{ t: 'w', i: 0 }, { t: 'w', i: 2 }, { t: 'w', i: 6 }],
+  }, prior);
+  assert.equal(secondRun.get(0), 3); // 2 prior + 1st in current reading
+  assert.equal(secondRun.get(2), 2); // 1 prior + 1st in current reading
+  assert.equal(secondRun.get(6), 4); // 2 prior + 2nd in current reading
 });
