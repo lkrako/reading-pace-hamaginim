@@ -16,6 +16,7 @@ import { ATTENTION_CATEGORIES, ATTENTION_PRIORITIES, ATTENTION_STATUSES } from '
 import { createVisitReporter } from '/family-visits.js';
 import { analyzeWord, cleanHebrewWord, extractSentenceForWord, extractSentences, rankForPoints, stripNikud } from '/hebrew-words.js';
 import { practiceStationCard, openPracticeStudio, openWordPickerModal, openPyramidPickerModal, starsBar, rankBanner, availableGamesFor } from '/word-practice.js';
+import { stickerMedallion, heroStorybookArt, factEmblem } from '/sticker-art.js';
 
 /** Gendered Hebrew: g(student, 'קרא', 'קראה') → by the student's gender, or 'קרא/ה' when unknown. */
 const g = (st, m, f, both = `${m}/${f}`) => (st?.gender === 'f' ? f : st?.gender === 'm' ? m : both);
@@ -737,9 +738,9 @@ function nextHint(a) {
 function stickerCard(a, { isNew, onOpen }) {
   return h('button', { type: 'button', class: `ach ${tierClass(a.level)}${isNew ? ' new' : ''}`, onclick: () => onOpen(a) },
     isNew ? h('span', { class: 'new-tag' }, 'חדש!') : null,
-    h('div', { class: 'ach-icon' }, a.icon, a.level ? h('span', { class: 'ach-medal' }, a.tier.medal) : null),
+    h('div', { class: 'ach-medallion' }, stickerMedallion(a.key, a.level, { size: 96, tierName: a.tier?.name || '' })),
     h('div', { class: 'ach-name' }, a.name),
-    h('div', { class: 'ach-tier' }, a.level ? `רמת ${a.tier.name}` : 'עוד לא נפתחה'),
+    !a.level ? h('div', { class: 'ach-tier locked' }, 'ממתינה לפתיחה') : null,
     levelDots(a.level, a.levels.length),
     a.next ? progressBar(a.next.progress) : null,
     h('div', { class: 'ach-hint' }, nextHint(a)));
@@ -749,9 +750,9 @@ function stickerCard(a, { isNew, onOpen }) {
 function stickerDetail(st, a, { canShare }) {
   openModal(h('div', { class: 'ach-detail' },
     h('div', { class: `ach-hero ${tierClass(a.level)}` },
-      h('div', { class: 'ach-hero-icon' }, a.icon),
+      h('div', { class: 'ach-hero-medallion' }, stickerMedallion(a.key, a.level, { size: 152, tierName: a.tier?.name || '' })),
       h('h2', {}, a.name),
-      h('div', {}, a.level ? `${a.tier.medal} רמת ${a.tier.name}` : '🔒 עוד לא נפתחה')),
+      h('div', { class: 'ach-hero-sub' }, a.level ? `דרגת ${a.tier.name}` : 'עוד לא נפתחה — ממשיכים לקרוא כדי לפתוח!')),
     h('ul', { class: 'ach-levels' }, a.levels.map((lv) => h('li', { class: lv.got ? 'got' : '' },
       h('span', { class: 'lv-medal' }, lv.got ? lv.tier.medal : '🔒'),
       h('span', { class: 'lv-name' }, lv.tier.name),
@@ -759,21 +760,26 @@ function stickerDetail(st, a, { canShare }) {
       h('span', { class: 'lv-check' }, lv.got ? '✓' : '')))),
     a.next ? h('p', { class: 'center muted' }, nextHint(a)) : h('p', { class: 'center big-win' }, '👑 כל הרמות הושגו!'),
     h('div', { class: 'row center-row' },
-      canShare && a.level ? h('button', { class: 'primary big', onclick: () => shareSticker(st, a) }, '📤 שיתוף') : null,
+      canShare && a.level ? h('button', { class: 'primary big', onclick: () => shareSticker(st, a) }, '📤 שיתוף ההישג') : null,
       h('button', { onclick: closeModal }, 'סגירה'))));
 }
 
 /** opts.collapsed: render as a closed <details> whose summary is the heading + count (staff view). */
 function stickersSection(st, achievements, { newIds = new Set(), canShare = false, stats, readings = [], collapsed = false } = {}) {
   const earned = earnedCount(achievements), total = totalLevels(achievements);
-  const sorted = [...achievements].sort((x, y) => (y.level > 0) - (x.level > 0) || (y.next?.progress ?? 1) - (x.next?.progress ?? 1));
-  const title = h('h2', {}, `🌟 המדבקות של ${st.first_name}`);
-  const count = h('span', { class: 'pill' }, `${earned} מתוך ${total}`);
-  return h(collapsed ? 'details' : 'section', { class: collapsed ? 'fam-card fold-card' : 'fam-card' },
+  const pct = total ? Math.round((earned / total) * 100) : 0;
+  const sorted = [...achievements].sort((x, y) => (y.level > 0) - (x.level > 0) || y.level - x.level || (y.next?.progress ?? 1) - (x.next?.progress ?? 1));
+  const title = h('h2', {}, `אלבום המדבקות של ${st.first_name}`);
+  const count = h('span', { class: 'pill album-count' }, `${earned} / ${total} מדבקות`);
+  const albumFill = h('span');
+  albumFill.style.setProperty('width', `${pct}%`);
+  return h(collapsed ? 'details' : 'section', { class: collapsed ? 'fam-card fold-card stickers-album' : 'fam-card stickers-album' },
     collapsed
       ? h('summary', {}, title, h('span', { class: 'row' }, count, h('span', { class: 'fold-arrow', 'aria-hidden': 'true' }, '▾')))
       : h('div', { class: 'row spread' }, title, count),
-    h('p', { class: 'muted small' }, 'לכל מדבקה 5 רמות: 🥉 ארד · 🥈 כסף · 🥇 זהב · 💎 יהלום · 👑 אגדה. לוחצים על מדבקה כדי לראות מה צריך לרמה הבאה.'),
+    h('div', { class: 'album-meter' },
+      h('div', { class: 'album-bar' }, albumFill),
+      h('div', { class: 'album-tiers small muted' }, '5 דרגות לאיסוף: ארד · כסף · זהב · יהלום · אגדה — לחצו על מדבקה לפרטים')),
     h('div', { class: 'achs' }, sorted.map((a) => stickerCard(a, {
       isNew: [...newIds].some((id) => id.startsWith(`${a.key}:`)),
       onOpen: (x) => stickerDetail(st, x, { canShare }),
@@ -925,11 +931,16 @@ function encouragement(st, stats) {
 }
 
 function progressRing(value, goal) {
-  const R = 50, C = 2 * Math.PI * R;
+  const R = 48, C = 2 * Math.PI * R;
   const pct = goal ? Math.min(1, value / goal) : 0;
+  const gid = `ring-grad-${Math.round(Math.random() * 1e6)}`;
   return s('svg', { viewBox: '0 0 120 120', class: `ring${pct >= 1 ? ' done' : ''}`, role: 'img', 'aria-label': `${value} מתוך ${goal} דקות` },
+    s('defs', {},
+      s('linearGradient', { id: gid, x1: '0%', y1: '0%', x2: '100%', y2: '100%' },
+        s('stop', { offset: '0%', 'stop-color': '#e59a17' }),
+        s('stop', { offset: '100%', 'stop-color': '#1f7a5a' }))),
     s('circle', { class: 'ring-bg', cx: 60, cy: 60, r: R }),
-    s('circle', { class: 'ring-fg', cx: 60, cy: 60, r: R, 'stroke-dasharray': `${C * pct} ${C}`, transform: 'rotate(-90 60 60)' }),
+    s('circle', { class: 'ring-fg', cx: 60, cy: 60, r: R, stroke: `url(#${gid})`, 'stroke-dasharray': `${C * pct} ${C}`, transform: 'rotate(-90 60 60)' }),
     s('text', { class: 'ring-value', x: 60, y: 60, 'text-anchor': 'middle' }, value),
     s('text', { class: 'ring-label', x: 60, y: 80, 'text-anchor': 'middle' }, goal ? `מתוך ${goal} דק׳` : 'דקות'),
   );
@@ -966,17 +977,20 @@ function weekCard(st, stats, readings) {
 function funFacts(st, stats, readings) {
   const joys = readings.map((r) => r.enjoyment).filter(Boolean);
   const avgJoy = joys.length ? Math.round(joys.reduce((a, b) => a + b, 0) / joys.length) : null;
-  const tile = (icon, value, label) => h('div', { class: 'fact' }, h('div', { class: 'fact-icon' }, icon), h('div', { class: 'fact-value' }, value), h('div', { class: 'fact-label' }, label));
+  const tile = (kind, value, label) => h('div', { class: 'fact' },
+    h('div', { class: 'fact-icon' }, factEmblem(kind)),
+    h('div', { class: 'fact-value' }, value),
+    h('div', { class: 'fact-label' }, label));
   return h('div', { class: 'facts' },
-    stats.streak > 0 || !readings.length ? tile('🔥', stats.streak, 'ימים ברצף') : tile('🔥', maxStreak(readings), 'השיא: ימים ברצף'),
-    tile('📚', stats.total_sessions, 'פעמים קראנו'),
-    tile('⏱️', stats.total_minutes, 'דקות קריאה'),
-    tile(avgJoy ? ENJOYMENT[avgJoy].icon : '🙂', avgJoy ? ENJOYMENT[avgJoy].short : '—', 'בדרך כלל'));
+    stats.streak > 0 || !readings.length ? tile('streak', stats.streak, 'ימים ברצף') : tile('streak', maxStreak(readings), 'השיא: ימים ברצף'),
+    tile('sessions', stats.total_sessions, 'מפגשי קריאה'),
+    tile('minutes', stats.total_minutes, 'דקות קריאה'),
+    tile('joy', avgJoy ? ENJOYMENT[avgJoy].short : '—', 'חוויית הקריאה'));
 }
 
 function paceJourney(st, stats) {
   const series = stats.wcpm_series;
-  const card = h('section', { class: 'fam-card' }, h('h2', {}, '🚀 המסע לקריאה שוטפת'));
+  const card = h('section', { class: 'fam-card journey-card' }, h('h2', {}, 'המסע לקריאה שוטפת'));
   if (!series.length) {
     card.append(h('p', { class: 'muted' }, `בבית הספר בודקים מדי פעם כמה מילים בדקה ${st.first_name} ${g(st, 'קורא', 'קוראת')}. התוצאות יופיעו כאן.`));
     return card;
@@ -1037,7 +1051,8 @@ function celebrate(st, stats, unlocked = []) {
     unlocked.length ? h('div', { class: 'unlocked' },
       h('div', { class: 'unlocked-title' }, unlocked.length === 1 ? '🎁 נפתחה מדבקה חדשה!' : `🎁 נפתחו ${unlocked.length} מדבקות חדשות!`),
       unlocked.map((a) => h('div', { class: `unlocked-item ${tierClass(a.level)}` },
-        h('span', { class: 'ui-icon' }, a.icon), h('span', {}, `${a.name} · רמת ${a.tier.name} ${a.tier.medal}`)))) : null,
+        stickerMedallion(a.key, a.level, { size: 54, tierName: a.tier.name }),
+        h('span', {}, `${a.name} · רמת ${a.tier.name}`)))) : null,
     h('div', { class: 'row center-row' },
       unlocked.length ? h('button', { class: 'share-btn', onclick: () => shareSticker(st, unlocked[0]) }, '📤 שיתוף ההישג') : null,
       h('button', { class: 'primary big', onclick: closeModal }, 'יופי! 😊'))));
@@ -1064,7 +1079,8 @@ function newStickersModal(st, unlocked, { canShare = false } = {}) {
       : `${st.first_name} ${g(st, 'קיבל', 'קיבלה', 'קיבל/ה')} ${unlocked.length} מדבקות חדשות!`),
     h('div', { class: 'unlocked' },
       unlocked.map((a) => h('div', { class: `unlocked-item ${tierClass(a.level)}` },
-        h('span', { class: 'ui-icon' }, a.icon), h('span', {}, `${a.name} · רמת ${a.tier.name} ${a.tier.medal}`),
+        stickerMedallion(a.key, a.level, { size: 58, tierName: a.tier.name }),
+        h('span', {}, `${a.name} · רמת ${a.tier.name}`),
         canShare && !one ? h('button', { class: 'link small', 'aria-label': `שיתוף ${a.name}`, onclick: () => shareSticker(st, a) }, '📤 שיתוף') : null))),
     h('div', { class: 'row center-row' },
       canShare && one ? h('button', { class: 'share-btn', onclick: () => shareSticker(st, unlocked[0]) }, '📤 שיתוף ההישג') : null,
@@ -1280,30 +1296,28 @@ async function familyView(token, { celebrateAfter = false } = {}) {
   } }, `הצגת כל ${readings.length} הרישומים`) : null;
 
   $app.replaceChildren(
-    // Always-visible "add a reading" bar, pinned calmly to the top of the screen.
-    h('div', { class: 'add-bar' },
-      h('button', { class: 'add-reading', onclick: add },
-        h('span', { class: 'add-plus', 'aria-hidden': 'true' }, '+'),
-        h('span', { class: 'add-text' },
-          h('span', { class: 'add-title' }, 'הוספת רישום קריאה'),
-          h('span', { class: 'add-sub' }, `${st.first_name} ${g(st, 'קרא', 'קראה', 'קרא/ה')} היום? לוחצים כאן`)))),
     h('section', { class: 'fam-hero' },
-      heroRankBadgeMount,
-      h('h1', {}, `ספר הקריאה של ${st.first_name}`),
-      h('p', { class: 'encourage' }, encouragement(st, stats)),
-      heroRankMeterMount,
-      heroActionMount),
+      heroStorybookArt(),
+      h('div', { class: 'fam-hero-content' },
+        heroRankBadgeMount,
+        h('h1', {}, `ספר הקריאה של ${st.first_name}`),
+        h('p', { class: 'encourage' }, encouragement(st, stats)),
+        heroRankMeterMount,
+        heroActionMount)),
     practiceMount,
     weekCard(st, stats, readings),
-    reminderCard(st, api$),
     funFacts(st, stats, readings),
     paceJourney(st, stats),
     stickersSection(st, achievements, { newIds, canShare: true, stats, readings }),
-    h('section', { class: 'fam-card' }, h('h2', {}, '📊 דקות קריאה בכל שבוע'), barChart(stats.weeks, stats.weekly_goal)),
+    reminderCard(st, api$),
+    h('section', { class: 'fam-card' }, h('h2', {}, 'דקות קריאה בכל שבוע'), barChart(stats.weeks, stats.weekly_goal)),
     h('section', { class: 'fam-card' },
-      h('div', { class: 'row spread' }, h('h2', {}, '📖 יומן הקריאה'), h('button', { onclick: add }, '+ הוספה')),
-      readings.length ? [logList, showAll] : h('p', { class: 'empty' }, 'עוד אין רישומים. לוחצים על הכפתור למעלה ומתחילים! 🌱')),
-    h('p', { class: 'muted small center' }, '🔒 הקישור הזה אישי ומיועד למשפחה בלבד. אין להעביר אותו לאחרים.'),
+      h('div', { class: 'row spread' }, h('h2', {}, 'יומן הקריאה'), h('button', { onclick: add }, '+ הוספה')),
+      readings.length ? [logList, showAll] : h('p', { class: 'empty' }, 'עוד אין רישומים. לוחצים על "+ הוספת קריאה" ומתחילים!')),
+    h('p', { class: 'muted small center fam-privacy-note' }, '🔒 הקישור הזה אישי ומיועד למשפחה בלבד. אין להעביר אותו לאחרים.'),
+    h('button', { type: 'button', class: 'fab-add-reading', onclick: add },
+      h('span', { class: 'fab-plus', 'aria-hidden': 'true' }, '+'),
+      h('span', {}, 'הוספת קריאה')),
   );
   visibleFamilyToken = token;
   recordVisibleFamilyVisit();
@@ -1463,8 +1477,12 @@ async function dashboard() {
       const t = st.stats;
       const ago = daysAgo(t.last_read_on);
       const pct = t.weekly_goal ? Math.round((t.week_minutes / t.weekly_goal) * 100) : null;
+      const initial = (st.first_name || '?').trim().charAt(0);
+      const tone = `av-${st.id % 4}`;
       return h('tr', { class: `clickable${st.active ? '' : ' inactive'}`, onclick: () => { location.hash = `#/student/${st.id}`; } },
-        h('td', {}, h('strong', {}, fullName(st))),
+        h('td', {}, h('div', { class: 'st-name-cell' },
+          h('span', { class: `st-avatar ${tone}`, 'aria-hidden': 'true' }, initial),
+          h('strong', {}, fullName(st)))),
         h('td', {}, st.class_name || '—'),
         h('td', {}, `${t.week_minutes}${t.weekly_goal ? ` / ${t.weekly_goal}` : ''}`,
           pct !== null ? h('span', { class: `badge ${pct >= 100 ? 'ok' : ''}` }, ` ${pct}%`) : null),
@@ -1486,7 +1504,8 @@ async function dashboard() {
 
   $app.replaceChildren(
     h('section', { class: 'staff-hero' },
-      h('div', { class: 'row spread' },
+      heroStorybookArt(),
+      h('div', { class: 'row spread staff-hero-inner' },
         h('div', {},
           h('div', { class: 'fam-rank-badge-wrap' },
             h('span', { class: 'fam-rank-pill' }, 'בית ספר המגינים · סביבת צוות')),
@@ -1691,7 +1710,8 @@ async function studentView(id, { prevEarned = null, promptReading = null } = {})
   $app.replaceChildren(
     h('p', {}, h('a', { href: '#/' }, '→ חזרה לכל התלמידים')),
     h('section', { class: 'staff-hero' },
-      h('div', { class: 'row spread' },
+      heroStorybookArt(),
+      h('div', { class: 'row spread staff-hero-inner' },
         h('div', {},
           h('div', { class: 'fam-rank-badge-wrap' },
             h('span', { class: 'fam-rank-pill' }, `${stRank.icon} דרגה ${stRank.level} · ${stRank.title}`)),

@@ -246,8 +246,8 @@ export function practiceStationCard({ student, practice, onStart, showRank = tru
           class: ['pw-game-tile', gm.tone, `pw-game-${gm.key}`, isChallenge && gm.scales ? 'challenge' : ''].filter(Boolean).join(' '),
           onclick: () => onStart(gm.key, null, difficulty),
         },
-        h('div', { class: 'pw-game-top' },
-          h('span', { class: 'pw-game-ic', 'aria-hidden': 'true' }, gameSvgIcon(gm.key, 20)),
+        h('div', { class: 'pw-game-band' },
+          h('span', { class: 'pw-game-ic', 'aria-hidden': 'true' }, gameSvgIcon(gm.key, 24)),
           h('span', { class: 'pw-game-reward' }, `+${pts} נק׳${mult === 2 ? ' · ×2' : ''}`)),
         h('span', { class: 'pw-game-body' },
           h('strong', {}, gm.title),
@@ -386,10 +386,10 @@ export function openPracticeStudio({
       progressEl = h('div', { class: 'pw-step-bar' }, bar);
     }
 
-    return h('div', { class: 'pw-studio-head' },
+    return h('div', { class: 'pw-studio-head pw-stage-banner' },
       h('div', { class: 'pw-studio-bar' },
         h('div', { class: 'pw-studio-title' },
-          h('span', { class: 'pw-game-ic', 'aria-hidden': 'true' }, gameSvgIcon(meta.key, 19)),
+          h('span', { class: 'pw-stage-ic', 'aria-hidden': 'true' }, gameSvgIcon(meta.key, 20)),
           h('strong', {}, meta.title)),
         h('div', { class: 'pw-studio-actions' },
           diffSwitch,
@@ -398,7 +398,7 @@ export function openPracticeStudio({
           h('button', { type: 'button', class: 'pw-close', 'aria-label': 'חזרה לכרטיס', onclick: () => { clearTimers(); closeModal(); } }, 'חזרה ✕'))),
       activityNav,
       h('div', { class: 'pw-step-meta' },
-        h('span', { class: 'small muted' }, `שלב ${stepIndex + 1} מתוך ${totalSteps}`),
+        h('span', { class: 'pw-step-count' }, `שלב ${stepIndex + 1} מתוך ${totalSteps}`),
         progressEl));
   }
 
