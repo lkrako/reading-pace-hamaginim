@@ -17,6 +17,11 @@ import { createVisitReporter } from '/family-visits.js';
 import { analyzeWord, cleanHebrewWord, extractSentenceForWord, extractSentences, rankForPoints, stripNikud } from '/hebrew-words.js';
 import { practiceStationCard, openPracticeStudio, openWordPickerModal, openPyramidPickerModal, starsBar, rankBanner, availableGamesFor } from '/word-practice.js';
 import { stickerMedallion, heroStorybookArt, factEmblem } from '/sticker-art.js';
+import {
+  fourDimProfileSection, errorProfileSection, comprehensionQuestionsEditor,
+  comprehensionAssessmentBox, attentionImpactBox, openParentReportModal, mappingView,
+} from '/pedagogy-ui.js';
+import { COMPREHENSION_QUESTION_TYPES } from '/pedagogy.js';
 
 /** Gendered Hebrew: g(student, 'קרא', 'קראה') → by the student's gender, or 'קרא/ה' when unknown. */
 const g = (st, m, f, both = `${m}/${f}`) => (st?.gender === 'f' ? f : st?.gender === 'm' ? m : both);
@@ -287,6 +292,8 @@ function scalePicker(name, levels, value) {
   const p = picker(name, levels.slice(1).map((lv, i) => ({
     value: i + 1, title: lv.text, content: [h('span', { class: 'n' }, i + 1), h('span', { class: 'l' }, lv.short)],
   })), value, { cls: 'scale', toggle: true, onChange: show });
+  const baseSet = p.set;
+  p.set = (v) => { baseSet(v); show(v); };
   show(value);
   p.append(desc);
   return p;
@@ -552,9 +559,13 @@ function readingForm({ initial = {}, readings = [], title, onSave }) {
     },
   });
 
+  const compQuestionsMount = h('div');
+  const compPicker = scalePicker('comprehension', COMPREHENSION, initial.comprehension);
+
   async function chooseText(id) {
     currentText = null;
     textIdInput.value = id || '';
+    compQuestionsMount.replaceChildren();
     if (!id) { readerBox.replaceChildren(); marksInput.value = ''; return; }
     readerBox.replaceChildren(h('p', { class: 'muted' }, 'טוען טקסט…'));
     try {
@@ -566,6 +577,12 @@ function readingForm({ initial = {}, readings = [], title, onSave }) {
         h('p', { class: 'small muted' }, 'התלמיד/ה קוראים מהמסך. תוך כדי הקריאה מסמנים שגיאות. מספר המילים והשגיאות מתעדכנים לבד.'),
         textMarker(currentText.content, markState, { onChange: applyMarks, priorErrorCounts }),
         liveSummary);
+      if (currentText.comprehension_questions?.length) {
+        const qBox = comprehensionAssessmentBox(currentText.comprehension_questions, {
+          onApplyLevel: (lv) => { compPicker.set(String(lv)); toast(`דירוג הבנת הנקרא הוחל: ${lv} / 6`); },
+        });
+        if (qBox) compQuestionsMount.replaceChildren(qBox);
+      }
       applyMarks();
     } catch (e) { readerBox.replaceChildren(h('p', { class: 'error' }, e.message)); }
   }
@@ -598,7 +615,8 @@ function readingForm({ initial = {}, readings = [], title, onSave }) {
         h('label', {}, 'מספר שגיאות', errorsInput),
         h('div', {}, h('div', { class: 'muted small' }, 'קצב (מילים נכונות בדקה)'), wcpmOut))),
     h('div', {}, h('div', { class: 'field-title' }, 'שטף והבעה'), scalePicker('fluency', FLUENCY, initial.fluency)),
-    h('div', {}, h('div', { class: 'field-title' }, 'הבנת הנקרא'), scalePicker('comprehension', COMPREHENSION, initial.comprehension)),
+    compQuestionsMount,
+    h('div', {}, h('div', { class: 'field-title' }, 'הבנת הנקרא'), compPicker),
   );
   schoolOnly.hidden = group !== 'school';
 
@@ -1520,6 +1538,7 @@ function renderNav() {
     h('span', { class: 'who' }, me.display_name || me.email),
     link('#/', 'תלמידים'),
     link('#/attention', 'תשומת לב השבוע'),
+    link('#/mapping', 'מיפוי כיתתי'),
     link('#/texts', 'טקסטים'),
     isAdmin() ? link('#/users', 'הרשאות') : null,
     h('button', { onclick: async () => { await api('POST', '/api/logout'); me = null; location.hash = '#/'; route(); } }, 'יציאה'));
@@ -1690,6 +1709,7 @@ async function dashboard() {
           h('p', { class: 'staff-hero-sub' }, `${active.length} תלמידים פעילים · ${readThisWeek} קראו השבוע · ${metGoal} עמדו ביעד`)),
         h('div', { class: 'staff-hero-actions' },
           h('a', { class: 'cta-secondary', href: '#/attention' }, '♡ למי כדאי לשים לב השבוע?'),
+          h('a', { class: 'cta-secondary', href: '#/mapping' }, '📊 מיפוי כיתתי'),
           h('button', { class: 'cta', onclick: () => studentForm(null, (r) => { location.hash = `#/student/${r.id}`; }) }, '+ תלמיד/ה חדש/ה')))),
     h('div', { class: 'stats' },
       h('div', { class: 'stat' }, h('div', { class: 'label' }, 'תלמידים פעילים'), h('div', { class: 'value' }, active.length)),
@@ -1830,7 +1850,7 @@ function studentPracticeSection(st, readings, practice, { onOpenPicker, onOpenPy
 }
 
 async function studentView(id, { prevEarned = null, promptReading = null } = {}) {
-  const [{ student: st, readings, stats, practice }, attention] = await Promise.all([
+  const [{ student: st, readings, stats, practice, error_profile, profile_4d, instructional_group }, attention] = await Promise.all([
     api('GET', `/api/students/${id}`), api('GET', `/api/students/${id}/attention`),
   ]);
   const achievements = computeAchievements(readings, st, stats);
@@ -1846,6 +1866,15 @@ async function studentView(id, { prevEarned = null, promptReading = null } = {})
     api, openModal, closeModal, toast,
     onSaved: () => studentView(id),
   });
+  const sendTopErrorWords = async (topWords) => {
+    const words = (topWords || []).map((w) => ({ word: w.word, focus_cluster: w.focus_cluster ?? null })).slice(0, 5);
+    if (!words.length) return;
+    try {
+      const res = await api('POST', `/api/students/${st.id}/practice-words`, { words });
+      toast(res.added_count ? `נוספו ${res.added_count} מילים מאתגרות לאימון של ${st.first_name} ✨` : 'המילים האלה כבר נמצאות באימון הפעיל');
+      studentView(id);
+    } catch (e) { toast(e.message); }
+  };
   const openPyramidPicker = () => openPyramidPickerModal({
     student: st,
     readings,
@@ -1897,10 +1926,17 @@ async function studentView(id, { prevEarned = null, promptReading = null } = {})
             st.wcpm_goal && `יעד קצב ${st.wcpm_goal}`, st.weekly_minutes_goal && `יעד שבועי ${st.weekly_minutes_goal} דק׳`].filter(Boolean).join(' · ')),
           st.notes ? h('p', { class: 'staff-hero-note' }, '📝 ', st.notes) : null),
         h('div', { class: 'staff-hero-actions' },
+          h('button', {
+            type: 'button',
+            class: 'cta-secondary',
+            onclick: () => openParentReportModal({ student: st, readings, stats, profile4d: profile_4d, practice, achievements, openModal, closeModal }),
+          }, '📄 דוח לאסיפת הורים'),
           st.active ? h('button', { type: 'button', class: 'cta-secondary', onclick: openFamilyCard }, 'כרטיס התלמיד ↗') : null,
           h('button', { type: 'button', class: 'cta-secondary', onclick: () => studentForm(st, reload) }, 'עריכת פרטים'),
           h('button', { type: 'button', class: 'cta', onclick: add }, '+ רישום קריאה')))),
     statTiles(stats),
+    fourDimProfileSection(st, profile_4d, instructional_group),
+    errorProfileSection(st, error_profile, { onSendTopWords: sendTopErrorWords }),
     studentPracticeSection(st, readings, practice, { onOpenPicker: openPicker, onOpenPyramidPicker: openPyramidPicker, onStartPractice: startPractice, onReload: () => studentView(id) }),
     chartsSection(stats),
     h('section', { class: 'card' },
@@ -1996,6 +2032,7 @@ function attentionItem(st, item, onSaved) {
       h('span', {}, `אחראי/ת: ${item.assignee || 'טרם נקבע/ה'}`),
       h('span', {}, `בדיקה חוזרת: ${fmtDate(item.review_on)}`)),
     item.outcome ? h('p', { class: 'attention-text small' }, h('strong', {}, 'מה נעשה / סיכום: '), item.outcome) : null,
+    item.status === 'resolved' && item.impact ? attentionImpactBox(item.impact) : null,
     h('p', { class: 'small muted' }, `עודכן ${new Date(item.updated_at).toLocaleString('he-IL', { timeZone: 'Asia/Jerusalem' })} · ${item.updated_by_name || 'צוות'}`));
 }
 
@@ -2210,15 +2247,18 @@ function textForm(initial, onSaved) {
     renderStdWords();
   } });
 
+  const qEditor = comprehensionQuestionsEditor(initial?.comprehension_questions || []);
+
   const form = h('form', { class: 'grid' },
     h('h2', {}, initial ? 'עריכת טקסט' : 'טקסט חדש'),
     h('div', { class: 'form-grid' },
       h('label', {}, 'שם הטקסט', h('input', { name: 'title', required: true, maxLength: 120, value: initial?.title || '' })),
       h('label', {}, 'רמה / שכבה (לא חובה)', h('input', { name: 'level', maxLength: 40, value: initial?.level || '', placeholder: 'לדוגמה: כיתה ב׳' }))),
-    used ? h('p', { class: 'warn-note small' }, 'כבר הקריאו את הטקסט הזה, ולכן אי אפשר לשנות את התוכן שלו. אפשר לשנות שם, רמה, משפט פירמידה ומילות אימון קבועות.')
+    used ? h('p', { class: 'warn-note small' }, 'כבר הקריאו את הטקסט הזה, ולכן אי אפשר לשנות את התוכן שלו. אפשר לשנות שם, רמה, שאלות הבנה, משפט פירמידה ומילות אימון קבועות.')
       : h('div', { class: 'row' }, h('button', { type: 'button', onclick: () => file.click() }, '📂 העלאת קובץ טקסט (.txt)'),
         h('span', { class: 'muted small' }, 'מקובץ Word: מעתיקים את הטקסט ומדביקים כאן.'), file),
     content, count,
+    qEditor,
     h('fieldset', { class: 'grid pw-std-fieldset' },
       h('legend', {}, '🔺 משפט מרכזי לפירמידה מהטקסט (לא חובה)'),
       h('span', { class: 'small muted' }, 'לחצו על משפט אחד מרכזי מהטקסט – התלמידים שיקראו את הטקסט יוכלו לתרגל אותו מילה אחרי מילה בפירמידה.'),
@@ -2248,12 +2288,13 @@ function textForm(initial, onSaved) {
       const d = formData(form);
       const practice_words = [...selectedStd.values()];
       const pyramid_sentence = pyramidSentence.trim() || null;
+      const comprehension_questions = qEditor.getQuestions();
       if (initial) {
-        const res = await api('PUT', `/api/texts/${initial.id}`, { ...d, practice_words, pyramid_sentence, sync_to_readers: syncToReaders, active: true });
+        const res = await api('PUT', `/api/texts/${initial.id}`, { ...d, practice_words, pyramid_sentence, comprehension_questions, sync_to_readers: syncToReaders, active: true });
         closeModal();
         toast(res.synced_students ? `הטקסט נשמר ומילות האימון נוספו ל־${res.synced_students} תלמידים ✨` : 'הטקסט נשמר');
       } else {
-        await api('POST', '/api/texts', { ...d, practice_words, pyramid_sentence });
+        await api('POST', '/api/texts', { ...d, practice_words, pyramid_sentence, comprehension_questions });
         closeModal();
         toast('הטקסט נשמר');
       }
@@ -2276,6 +2317,12 @@ async function textsView() {
       text.pyramid_sentence ? h('div', { class: 'pw-staff-pyramid' },
         h('span', { class: 'small muted' }, '🔺 משפט מרכזי לפירמידה: '),
         h('div', { class: 'pw-staff-pyr-text', dir: 'rtl' }, text.pyramid_sentence)) : null,
+      text.comprehension_questions?.length ? h('div', { class: 'ped-preview-qs' },
+        h('div', { class: 'small muted' }, `❓ שאלות הבנת הנקרא (${text.comprehension_questions.length}):`),
+        h('ol', {}, text.comprehension_questions.map((q) => h('li', { class: 'small' },
+          h('span', { class: `badge ped-q-type ${q.type}` }, COMPREHENSION_QUESTION_TYPES[q.type]?.short || 'גלוי'),
+          ' ', q.question,
+          q.answer ? h('span', { class: 'muted' }, ` (מפתח: ${q.answer})`) : null)))) : null,
       textMarker(text.content, { end: null, marks: [] }, { readOnly: true }), h('button', { onclick: closeModal }, 'סגירה')));
   };
   $app.replaceChildren(
@@ -2289,10 +2336,11 @@ async function textsView() {
         h('td', {}, t.level || '—'),
         h('td', {}, t.word_count),
         h('td', {},
-          t.practice_words?.length || t.pyramid_sentence
+          t.practice_words?.length || t.pyramid_sentence || t.comprehension_questions?.length
             ? h('span', { class: 'row' },
               t.practice_words?.length ? h('span', { class: 'badge ok' }, `⭐ ${t.practice_words.length}`) : null,
-              t.pyramid_sentence ? h('span', { class: 'badge ok', title: t.pyramid_sentence }, '🔺 פירמידה') : null)
+              t.pyramid_sentence ? h('span', { class: 'badge ok', title: t.pyramid_sentence }, '🔺 פירמידה') : null,
+              t.comprehension_questions?.length ? h('span', { class: 'badge ok' }, `❓ ${t.comprehension_questions.length} שאלות`) : null)
             : '—'),
         h('td', {}, t.times_read ? `${t.times_read} פעמים` : '—'),
         h('td', {}, h('span', { class: 'row' },
@@ -2357,6 +2405,18 @@ async function usersView() {
   );
 }
 
+async function renderMappingPage() {
+  const onOpenParentReport = async (studentId) => {
+    try {
+      const { student, readings, stats, profile_4d, practice } = await api('GET', `/api/students/${studentId}`);
+      const achievements = computeAchievements(readings, student, stats);
+      openParentReportModal({ student, readings, stats, profile4d: profile_4d, practice, achievements, openModal, closeModal });
+    } catch (e) { toast(e.message || 'שגיאה בטעינת הדוח'); }
+  };
+  const nodes = await mappingView({ api, toast, onOpenParentReport });
+  $app.replaceChildren(...nodes);
+}
+
 // ---------- router ----------
 
 async function route() {
@@ -2376,6 +2436,7 @@ async function route() {
     else if (hash === '#/users' && isAdmin()) await usersView();
     else if (hash === '#/texts') await textsView();
     else if (hash === '#/attention') await attentionView();
+    else if (hash === '#/mapping') await renderMappingPage();
     else await dashboard();
     window.scrollTo(0, 0);
   } catch (e) {

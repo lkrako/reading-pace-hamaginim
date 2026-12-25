@@ -113,12 +113,14 @@ export const SCHEMA_FOR_TESTS = [
     word_count     INTEGER NOT NULL,
     practice_words TEXT,
     pyramid_sentence TEXT,
+    comprehension_questions TEXT,
     active         BOOLEAN NOT NULL DEFAULT true,
     created_by     INTEGER REFERENCES users(id) ON DELETE SET NULL,
     created_at     TIMESTAMPTZ NOT NULL DEFAULT now()
   )`,
   `ALTER TABLE texts ADD COLUMN IF NOT EXISTS practice_words TEXT`,
   `ALTER TABLE texts ADD COLUMN IF NOT EXISTS pyramid_sentence TEXT`,
+  `ALTER TABLE texts ADD COLUMN IF NOT EXISTS comprehension_questions TEXT`,
   `ALTER TABLE students ADD COLUMN IF NOT EXISTS pyramid_sentence TEXT`,
   // A reading of a library text, with the teacher's error marks: {"end": <last word index read or null>, "marks": [...]}
   `ALTER TABLE readings ADD COLUMN IF NOT EXISTS text_id INTEGER REFERENCES texts(id) ON DELETE SET NULL`,

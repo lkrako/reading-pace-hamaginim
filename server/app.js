@@ -17,6 +17,10 @@ export const DEFAULT_OWNER_EMAIL = 'lkrako@gmail.com';
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 import { isStaffListener, isFamilyListener } from '../public/scales.js';
 import { pickCentralSentence, splitSentenceWords } from '../public/hebrew-words.js';
+import {
+  analyzeErrorProfile, buildFourDimProfile, classifyInstructionalGroup,
+  computeAttentionImpact, COMPREHENSION_QUESTION_TYPES,
+} from '../public/pedagogy.js';
 const TOKEN_RE = /^[A-Za-z0-9_-]{32}$/;
 
 class HttpError extends Error {
@@ -258,6 +262,38 @@ function validatePyramidSentence(raw) {
   if (words.length < 3) throw new HttpError(400, 'משפט לפירמידה חייב לכלול לפחות 3 מילים בעברית');
   return s.replace(/\s+/g, ' ');
 }
+
+function validateComprehensionQuestions(raw) {
+  if (raw === undefined || raw === null || raw === '') return null;
+  let arr = raw;
+  if (typeof raw === 'string') {
+    try { arr = JSON.parse(raw); } catch { throw new HttpError(400, 'רשימת שאלות ההבנה לא תקינה'); }
+  }
+  if (!Array.isArray(arr)) throw new HttpError(400, 'רשימת שאלות ההבנה לא תקינה');
+  if (arr.length > 8) throw new HttpError(400, 'אפשר להוסיף עד 8 שאלות הבנה לטקסט');
+  const out = [];
+  for (const item of arr) {
+    const question = str(typeof item === 'string' ? item : item?.question, 280);
+    if (!question) continue;
+    const rawType = typeof item === 'object' ? str(item?.type, 20) : 'literal';
+    const type = rawType && Object.hasOwn(COMPREHENSION_QUESTION_TYPES, rawType) ? rawType : 'literal';
+    const answer = typeof item === 'object' ? str(item?.answer, 280) : null;
+    out.push({ type, question, ...(answer ? { answer } : {}) });
+  }
+  return out.length ? JSON.stringify(out) : null;
+}
+
+function parseComprehensionQuestions(raw) {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch { return []; }
+}
+
+const toIsraelDate = (ts) => (ts ? new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Jerusalem', year: 'numeric', month: '2-digit', day: '2-digit',
+}).format(new Date(ts)) : null);
 
 // ---------- app ----------
 
@@ -509,10 +545,26 @@ export function createApp(dbOrPromise, {
 
   async function cardFor(db, student, { forParent }) {
     const rows = await db.query(`
-      SELECT r.*, u.display_name AS created_by_name
-      FROM readings r LEFT JOIN users u ON u.id = r.created_by
+      SELECT r.*, u.display_name AS created_by_name,
+             t.title AS text_title, t.level AS text_level, t.content AS text_content
+      FROM readings r
+      LEFT JOIN users u ON u.id = r.created_by
+      LEFT JOIN texts t ON t.id = r.text_id
       WHERE r.student_id = $1 ORDER BY r.read_on DESC, r.id DESC`, [student.id]);
     const readings = rows.map(withWcpm);
+    const markedForAnalysis = forParent ? [] : readings
+      .filter((r) => r.text_id && r.reading_marks && r.text_content)
+      .map((r) => ({
+        id: r.id,
+        read_on: r.read_on,
+        text_id: r.text_id,
+        text_title: r.text_title || r.book_title || '',
+        text_level: r.text_level || null,
+        content: r.text_content,
+        reading_marks: r.reading_marks,
+      }));
+    for (const r of readings) delete r.text_content;
+
     const s = { ...student };
     delete s.access_token;
     if (forParent) {
@@ -520,13 +572,31 @@ export function createApp(dbOrPromise, {
       delete s.pyramid_sentence; // exposed cleanly via practice.pyramid_sentences
       for (const r of readings) {
         delete r.created_by_name; delete r.created_by;
+        delete r.text_title; delete r.text_level;
         // Professional assessments stay with the staff; families see the pace result only.
         if (r.source === 'staff') { delete r.notes; delete r.fluency; delete r.comprehension; }
         delete r.reading_marks; delete r.text_id;
       }
+      const practice = await practiceFor(db, student.id, { forParent: true });
+      return { student: s, readings, stats: computeStats(readings, student), practice };
     }
-    const practice = await practiceFor(db, student.id, { forParent });
-    return { student: s, readings, stats: computeStats(readings, student), practice };
+
+    const practice = await practiceFor(db, student.id, { forParent: false });
+    const stats = computeStats(readings, student);
+    const error_profile = analyzeErrorProfile(markedForAnalysis);
+    const profile_4d = buildFourDimProfile(readings, student);
+    const instructional_group = classifyInstructionalGroup(student, profile_4d, error_profile);
+    const lastVisitRow = await db.one('SELECT MAX(visited_at) AS last_visited_at FROM family_visits WHERE student_id = $1', [student.id]);
+    return {
+      student: s,
+      readings,
+      stats,
+      practice,
+      error_profile,
+      profile_4d,
+      instructional_group,
+      family_last_visit_on: toIsraelDate(lastVisitRow?.last_visited_at),
+    };
   }
 
   async function insertPracticeWordsForStudent(db, { studentId, readingId = null, items = [], userId = null }) {
@@ -666,29 +736,174 @@ export function createApp(dbOrPromise, {
     const students = await db.query(`SELECT ${STUDENT_PUBLIC_COLS}, created_at FROM students WHERE active = true`);
     const byStudent = new Map();
     // Read only assessment fields, with no polling or per-pupil database round trips.
-    const rows = await db.query(`SELECT r.id, r.student_id, r.read_on, r.source, r.listener_type,
-      r.timed_words, r.timed_seconds, r.errors, r.text_id, r.comprehension
+    const rows = await db.query(`SELECT r.id, r.student_id, r.read_on, r.source, r.listener_type, r.minutes,
+      r.timed_words, r.timed_seconds, r.errors, r.text_id, r.fluency, r.comprehension, r.enjoyment
       FROM readings r JOIN students s ON s.id = r.student_id
       WHERE s.active = true AND r.read_on <= $1`, [week.today]);
     for (const row of rows) {
       if (!byStudent.has(row.student_id)) byStudent.set(row.student_id, []);
-      byStudent.get(row.student_id).push(row);
+      byStudent.get(row.student_id).push(withWcpm(row));
     }
-    const items = await db.query(`SELECT a.*, COALESCE(u.display_name, u.email) AS updated_by_name
+    const visitRows = await db.query(`SELECT v.student_id, MAX(v.visited_at) AS last_visited_at
+      FROM family_visits v JOIN students s ON s.id = v.student_id
+      WHERE s.active = true GROUP BY v.student_id`);
+    const lastVisitBy = new Map(visitRows.map((v) => [v.student_id, toIsraelDate(v.last_visited_at)]));
+
+    const itemsRaw = await db.query(`SELECT a.*, COALESCE(u.display_name, u.email) AS updated_by_name
       FROM attention_items a LEFT JOIN users u ON u.id = a.updated_by ORDER BY a.updated_at DESC, a.id DESC`);
-    return { week, students: students.map((s) => ({ ...s, signals: attentionSignals(s, byStudent.get(s.id) || [], week.today) })),
-      items: items.filter((a) => students.some((s) => s.id === a.student_id)) };
+    const activeIds = new Set(students.map((s) => s.id));
+    const items = itemsRaw
+      .filter((a) => activeIds.has(a.student_id))
+      .map((a) => (a.status === 'resolved'
+        ? { ...a, impact: computeAttentionImpact(a, byStudent.get(a.student_id) || []) }
+        : a));
+    return {
+      week,
+      students: students.map((s) => ({
+        ...s,
+        last_visit_on: lastVisitBy.get(s.id) ?? null,
+        signals: attentionSignals(s, byStudent.get(s.id) || [], week.today, { lastVisitOn: lastVisitBy.get(s.id) ?? null }),
+      })),
+      items,
+    };
   });
 
   route('GET', '/api/students/(\\d+)/attention', async ({ db, params }) => {
     const student = await loadStudent(db, params[0]);
-    const items = await db.query(`SELECT a.*, COALESCE(u.display_name, u.email) AS updated_by_name
+    const itemsRaw = await db.query(`SELECT a.*, COALESCE(u.display_name, u.email) AS updated_by_name
       FROM attention_items a LEFT JOIN users u ON u.id = a.updated_by
       WHERE a.student_id = $1 ORDER BY a.updated_at DESC, a.id DESC`, [student.id]);
+    const readingsRaw = itemsRaw.some((a) => a.status === 'resolved')
+      ? await db.query(`SELECT id, read_on, source, listener_type, minutes, timed_words, timed_seconds, errors, fluency, comprehension
+          FROM readings WHERE student_id = $1`, [student.id])
+      : [];
+    const readings = readingsRaw.map(withWcpm);
+    const items = itemsRaw.map((a) => (a.status === 'resolved' ? { ...a, impact: computeAttentionImpact(a, readings) } : a));
     const history = await db.query(`SELECT h.*, COALESCE(u.display_name, u.email) AS changed_by_name
       FROM attention_history h JOIN attention_items a ON a.id = h.item_id
       LEFT JOIN users u ON u.id = h.changed_by WHERE a.student_id = $1 ORDER BY h.id DESC`, [student.id]);
     return { items, history };
+  });
+
+  // ----- class / grade mapping & staff meeting overview (staff only) -----
+  route('GET', '/api/mapping', async ({ db }) => {
+    const week = attentionWeek();
+    const students = await db.query(`SELECT ${STUDENT_PUBLIC_COLS}, created_at FROM students WHERE active = true
+      ORDER BY class_name NULLS LAST, first_name, last_name`);
+    const readingRows = await db.query(`
+      SELECT r.id, r.student_id, r.read_on, r.source, r.listener_type, r.minutes, r.book_title,
+             r.timed_words, r.timed_seconds, r.errors, r.fluency, r.comprehension, r.enjoyment,
+             r.text_id, r.reading_marks, t.title AS text_title, t.level AS text_level, t.content AS text_content
+      FROM readings r
+      JOIN students s ON s.id = r.student_id
+      LEFT JOIN texts t ON t.id = r.text_id
+      WHERE s.active = true
+      ORDER BY r.read_on ASC, r.id ASC`);
+    const readingsBy = new Map();
+    const markedBy = new Map();
+    const allMarked = [];
+    for (const row of readingRows) {
+      const r = withWcpm(row);
+      const textContent = r.text_content;
+      delete r.text_content;
+      if (!readingsBy.has(r.student_id)) readingsBy.set(r.student_id, []);
+      readingsBy.get(r.student_id).push(r);
+      if (r.text_id && r.reading_marks && textContent) {
+        const entry = {
+          id: r.id,
+          read_on: r.read_on,
+          text_id: r.text_id,
+          text_title: r.text_title || r.book_title || '',
+          text_level: r.text_level || null,
+          content: textContent,
+          reading_marks: r.reading_marks,
+        };
+        if (!markedBy.has(r.student_id)) markedBy.set(r.student_id, []);
+        markedBy.get(r.student_id).push(entry);
+        allMarked.push(entry);
+      }
+    }
+
+    const visitRows = await db.query(`SELECT v.student_id, MAX(v.visited_at) AS last_visited_at
+      FROM family_visits v JOIN students s ON s.id = v.student_id
+      WHERE s.active = true GROUP BY v.student_id`);
+    const lastVisitBy = new Map(visitRows.map((v) => [v.student_id, toIsraelDate(v.last_visited_at)]));
+
+    const practiceRows = await db.query(`SELECT student_id,
+        COUNT(*) FILTER (WHERE status = 'active')::int AS active_words,
+        COUNT(*) FILTER (WHERE status = 'mastered')::int AS mastered_words
+      FROM practice_words GROUP BY student_id`);
+    const practiceBy = new Map(practiceRows.map((p) => [p.student_id, p]));
+
+    const resolvedItems = await db.query(`SELECT a.*, COALESCE(u.display_name, u.email) AS updated_by_name
+      FROM attention_items a
+      JOIN students s ON s.id = a.student_id
+      LEFT JOIN users u ON u.id = a.updated_by
+      WHERE s.active = true AND a.status = 'resolved'
+      ORDER BY a.updated_at DESC, a.id DESC`);
+
+    const studentById = new Map(students.map((s) => [s.id, s]));
+    const mappedStudents = students.map((s) => {
+      const sReadings = readingsBy.get(s.id) || [];
+      const stats = computeStats(sReadings, s);
+      const profile_4d = buildFourDimProfile(sReadings, s);
+      const error_profile = analyzeErrorProfile(markedBy.get(s.id) || []);
+      const instructional_group = classifyInstructionalGroup(s, profile_4d, error_profile);
+      const lastVisitOn = lastVisitBy.get(s.id) ?? null;
+      const signals = attentionSignals(s, sReadings, week.today, { lastVisitOn });
+      const pw = practiceBy.get(s.id) || { active_words: 0, mastered_words: 0 };
+      return {
+        ...s,
+        last_visit_on: lastVisitOn,
+        stats: {
+          week_minutes: stats.week_minutes,
+          weekly_goal: stats.weekly_goal,
+          total_minutes: stats.total_minutes,
+          total_sessions: stats.total_sessions,
+          streak: stats.streak,
+          last_read_on: stats.last_read_on,
+          wcpm_first: stats.wcpm_first,
+          wcpm_latest: stats.wcpm_latest,
+          wcpm_change: stats.wcpm_change,
+          wcpm_goal: stats.wcpm_goal,
+        },
+        profile_4d: {
+          latest: profile_4d.latest,
+          norm: profile_4d.norm,
+          norm_status: profile_4d.norm_status,
+          balance_insight: profile_4d.balance_insight,
+          repeated_count: profile_4d.repeated_texts.length,
+        },
+        error_summary: {
+          total_marks: error_profile.counts.total,
+          breakdown: error_profile.breakdown,
+          top_vowels: error_profile.recurring_vowels.slice(0, 3),
+          top_letters: error_profile.confusable_pairs.slice(0, 2),
+          top_words: error_profile.challenging_words.slice(0, 4),
+        },
+        instructional_group,
+        signals,
+        practice_counts: pw,
+      };
+    });
+
+    const resolved_impacts = resolvedItems.map((item) => {
+      const st = studentById.get(item.student_id);
+      return {
+        ...item,
+        student_name: st ? `${st.first_name} ${st.last_name}` : '',
+        grade: st?.grade || null,
+        class_name: st?.class_name || null,
+        impact: computeAttentionImpact(item, readingsBy.get(item.student_id) || []),
+      };
+    });
+
+    return {
+      generated_on: week.today,
+      students: mappedStudents,
+      school_error_profile: analyzeErrorProfile(allMarked),
+      resolved_impacts,
+    };
   });
 
   route('POST', '/api/students/(\\d+)/attention', async ({ db, params, body, user }) => {
@@ -872,28 +1087,41 @@ export function createApp(dbOrPromise, {
       title, level: str(b.level, 40), content, word_count: countWords(content),
       practice_words: validateTextPracticeWords(b.practice_words),
       pyramid_sentence: validatePyramidSentence(b.pyramid_sentence),
+      comprehension_questions: validateComprehensionQuestions(b.comprehension_questions),
     };
   }
 
   route('GET', '/api/texts', async ({ db }) => {
-    const rows = await db.query(`SELECT t.id, t.title, t.level, t.word_count, t.practice_words, t.pyramid_sentence, t.active, t.created_at, u.display_name AS created_by_name,
+    const rows = await db.query(`SELECT t.id, t.title, t.level, t.word_count, t.practice_words, t.pyramid_sentence, t.comprehension_questions, t.active, t.created_at, u.display_name AS created_by_name,
         (SELECT count(*)::int FROM readings r WHERE r.text_id = t.id) AS times_read
       FROM texts t LEFT JOIN users u ON u.id = t.created_by ORDER BY t.active DESC, t.created_at DESC`);
-    return { texts: rows.map((t) => ({ ...t, practice_words: parseTextPracticeWords(t.practice_words) })) };
+    return {
+      texts: rows.map((t) => ({
+        ...t,
+        practice_words: parseTextPracticeWords(t.practice_words),
+        comprehension_questions: parseComprehensionQuestions(t.comprehension_questions),
+      })),
+    };
   });
 
   route('GET', '/api/texts/(\\d+)', async ({ db, params }) => {
-    const t = await db.one('SELECT id, title, level, content, word_count, practice_words, pyramid_sentence, active FROM texts WHERE id = $1', [Number(params[0])]);
+    const t = await db.one('SELECT id, title, level, content, word_count, practice_words, pyramid_sentence, comprehension_questions, active FROM texts WHERE id = $1', [Number(params[0])]);
     if (!t) throw new HttpError(404, 'הטקסט לא נמצא');
-    return { text: { ...t, practice_words: parseTextPracticeWords(t.practice_words) } };
+    return {
+      text: {
+        ...t,
+        practice_words: parseTextPracticeWords(t.practice_words),
+        comprehension_questions: parseComprehensionQuestions(t.comprehension_questions),
+      },
+    };
   });
 
   route('POST', '/api/texts', { maxBody: 200_000 }, async ({ db, body, user }) => {
     const t = validateText(body);
     const row = await db.one(
-      `INSERT INTO texts (title, level, content, word_count, practice_words, pyramid_sentence, created_by)
-       VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
-      [t.title, t.level, t.content, t.word_count, t.practice_words, t.pyramid_sentence, user.id],
+      `INSERT INTO texts (title, level, content, word_count, practice_words, pyramid_sentence, comprehension_questions, created_by)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
+      [t.title, t.level, t.content, t.word_count, t.practice_words, t.pyramid_sentence, t.comprehension_questions, user.id],
     );
     return { id: row.id };
   });
@@ -906,12 +1134,12 @@ export function createApp(dbOrPromise, {
     const t = validateText(body);
     if (used) {
       const cur = await db.one('SELECT content FROM texts WHERE id = $1', [id]);
-      if (cur.content !== t.content) throw new HttpError(409, 'כבר הקריאו את הטקסט הזה, ולכן אי אפשר לשנות את התוכן שלו (אפשר לשנות שם, רמה, משפט פירמידה ומילות אימון). כדי לשנות תוכן, יוצרים טקסט חדש.');
+      if (cur.content !== t.content) throw new HttpError(409, 'כבר הקריאו את הטקסט הזה, ולכן אי אפשר לשנות את התוכן שלו (אפשר לשנות שם, רמה, שאלות הבנה, משפט פירמידה ומילות אימון). כדי לשנות תוכן, יוצרים טקסט חדש.');
     }
     const active = body.active === undefined ? true : !!body.active;
     await db.query(
-      'UPDATE texts SET title = $1, level = $2, content = $3, word_count = $4, practice_words = $5, pyramid_sentence = $6, active = $7 WHERE id = $8',
-      [t.title, t.level, t.content, t.word_count, t.practice_words, t.pyramid_sentence, active, id],
+      'UPDATE texts SET title = $1, level = $2, content = $3, word_count = $4, practice_words = $5, pyramid_sentence = $6, comprehension_questions = $7, active = $8 WHERE id = $9',
+      [t.title, t.level, t.content, t.word_count, t.practice_words, t.pyramid_sentence, t.comprehension_questions, active, id],
     );
     let syncedStudents = 0;
     const stdWords = parseTextPracticeWords(t.practice_words);
