@@ -2761,3 +2761,111 @@ body.share-page img { width: 100%; height: auto; border-radius: 22px; box-shadow
     padding: 0 !important;
   }
 }
+
+
+/* ===================== Staff Student Card: Collapsible Tools Dock ===================== */
+
+.staff-tools-dock {
+  display: grid;
+  gap: .85rem;
+  margin-bottom: 1.05rem;
+}
+.staff-tools-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(225px, 1fr));
+  gap: .65rem;
+}
+.staff-tool-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .7rem;
+  text-align: start;
+  padding: .8rem .95rem;
+  border-radius: 15px;
+  border: 1.5px solid var(--line-strong);
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: 0 2px 0 #ebe1cf;
+  width: 100%;
+  transition: transform .1s ease, border-color .15s ease, background-color .15s ease, box-shadow .15s ease;
+}
+.staff-tool-btn:hover:not(:disabled) {
+  border-color: var(--brand);
+  background: #fffdf5;
+  transform: translateY(-1px);
+}
+.staff-tool-btn.tone-warn {
+  border-color: #f0cc80;
+  background: #fffcf0;
+}
+.staff-tool-btn.tone-ok {
+  border-color: #b4dfc9;
+}
+.staff-tool-btn.active {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: #fffdf8;
+  box-shadow: 0 3px 0 #0a1827;
+}
+.staff-tool-btn.active .staff-tool-meta,
+.staff-tool-btn.active .staff-tool-arrow {
+  color: rgba(255, 253, 248, 0.82);
+}
+.staff-tool-btn.active .staff-tool-ic {
+  background: rgba(255, 255, 255, 0.14);
+}
+.staff-tool-ic {
+  flex: none;
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  background: var(--bg);
+  display: grid;
+  place-items: center;
+  font-size: 1.15rem;
+}
+.staff-tool-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: grid;
+  gap: .12rem;
+}
+.staff-tool-text strong {
+  font-family: var(--font-display);
+  font-size: .95rem;
+  line-height: 1.25;
+}
+.staff-tool-meta {
+  font-size: .78rem;
+  font-weight: 500;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.staff-tool-arrow {
+  flex: none;
+  font-size: .95rem;
+  color: var(--muted);
+}
+.staff-tool-stage {
+  display: grid;
+  gap: .5rem;
+  padding: .85rem;
+  border-radius: 18px;
+  background: var(--bg-deep);
+  border: 1.5px solid var(--line-strong);
+}
+.staff-tool-stage > .card,
+.staff-tool-stage > .grid > .card {
+  margin-bottom: 0;
+}
+.staff-stage-bar {
+  padding: 0 .25rem;
+}
+@media (max-width: 600px) {
+  .staff-tools-grid { grid-template-columns: repeat(auto-fill, minmax(165px, 1fr)); }
+  .staff-tool-btn { padding: .68rem .75rem; }
+  .staff-tool-ic { width: 32px; height: 32px; font-size: 1rem; }
+}

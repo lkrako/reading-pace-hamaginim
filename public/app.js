@@ -202,13 +202,15 @@ function statTiles(stats) {
 }
 
 function chartsSection(stats) {
-  // Collapsed by default; the summary row is the card's heading.
-  const fold = (title, sub, chart) => h('details', { class: 'card fold-card' },
-    h('summary', {}, h('h2', {}, title), h('span', { class: 'fold-arrow', 'aria-hidden': 'true' }, '▾')),
-    h('p', { class: 'muted small' }, sub), chart);
-  return h('div', { class: 'grid grid-2 fold-grid' },
-    fold('התקדמות בקצב הקריאה', 'מילים נכונות בדקה (מתוך בדיקות קצב)', lineChart(stats.wcpm_series, stats.wcpm_goal)),
-    fold('דקות קריאה בשבוע', '8 השבועות האחרונים', barChart(stats.weeks, stats.weekly_goal)),
+  return h('div', { class: 'grid grid-2' },
+    h('section', { class: 'card' },
+      h('h2', {}, 'התקדמות בקצב הקריאה'),
+      h('p', { class: 'muted small' }, 'מילים נכונות בדקה (מתוך בדיקות קצב)'),
+      lineChart(stats.wcpm_series, stats.wcpm_goal)),
+    h('section', { class: 'card' },
+      h('h2', {}, 'דקות קריאה בשבוע'),
+      h('p', { class: 'muted small' }, '8 השבועות האחרונים'),
+      barChart(stats.weeks, stats.weekly_goal)),
   );
 }
 
@@ -815,8 +817,8 @@ function openStickerAlbumModal({ st, achievements, newIds = new Set(), canShare 
   $modal.classList.add('pw-studio-dialog');
 }
 
-/** opts.collapsed: render as a closed <details> (staff view); otherwise a compact clickable preview card opening the full album modal. */
-function stickersSection(st, achievements, { newIds = new Set(), canShare = false, stats, readings = [], collapsed = false } = {}) {
+/** opts.inline: render expanded inside a staff panel; opts.collapsed: closed <details>; otherwise a compact preview card opening the full album modal. */
+function stickersSection(st, achievements, { newIds = new Set(), canShare = false, stats, readings = [], collapsed = false, inline = false } = {}) {
   const earned = earnedCount(achievements), total = totalLevels(achievements);
   const pct = total ? Math.round((earned / total) * 100) : 0;
   const sorted = [...achievements].sort((x, y) => (y.level > 0) - (x.level > 0) || y.level - x.level || (y.next?.progress ?? 1) - (x.next?.progress ?? 1));
@@ -825,6 +827,18 @@ function stickersSection(st, achievements, { newIds = new Set(), canShare = fals
   const albumFill = h('span');
   albumFill.style.setProperty('width', `${pct}%`);
   const openAlbum = () => openStickerAlbumModal({ st, achievements, newIds, canShare, stats, readings });
+
+  if (inline) {
+    return h('section', { class: 'card stickers-album' },
+      h('div', { class: 'row spread' }, title, count),
+      h('div', { class: 'album-meter' },
+        h('div', { class: 'album-bar' }, albumFill),
+        h('div', { class: 'album-tiers small muted' }, '5 דרגות לאיסוף: ארד · כסף · זהב · יהלום · אגדה — לחצו על מדבקה לפרטים')),
+      h('div', { class: 'achs' }, sorted.map((a) => stickerCard(a, {
+        isNew: [...newIds].some((id) => id.startsWith(`${a.key}:`)),
+        onOpen: (x) => stickerDetail(st, x, { canShare }),
+      }))));
+  }
 
   if (collapsed) {
     return h('details', { class: 'fam-card fold-card stickers-album' },
@@ -1852,14 +1866,15 @@ function studentPracticeSection(st, readings, practice, { onOpenPicker, onOpenPy
       h('div', { class: 'pw-staff-list' }, mastered.map(wordRow))) : null);
 }
 
-async function studentView(id, { prevEarned = null, promptReading = null } = {}) {
+async function studentView(id, { prevEarned = null, promptReading = null, openPanel = null } = {}) {
   const [{ student: st, readings, stats, practice, error_profile, profile_4d, instructional_group }, attention] = await Promise.all([
     api('GET', `/api/students/${id}`), api('GET', `/api/students/${id}/attention`),
   ]);
   const achievements = computeAchievements(readings, st, stats);
   const earned = earnedIds(achievements);
+  let activePanel = openPanel;
   // After saving a reading: reload and announce any sticker/level it unlocked.
-  const reload = (extra = {}) => studentView(id, { prevEarned: earned, ...extra });
+  const reload = (extra = {}) => studentView(id, { prevEarned: earned, openPanel: activePanel, ...extra });
   const openPicker = (reading = null, text = null) => openWordPickerModal({
     student: st,
     readings,
@@ -1867,7 +1882,7 @@ async function studentView(id, { prevEarned = null, promptReading = null } = {})
     initialText: text,
     existingWords: practice?.words || [],
     api, openModal, closeModal, toast,
-    onSaved: () => studentView(id),
+    onSaved: () => studentView(id, { openPanel: activePanel }),
   });
   const sendTopErrorWords = async (topWords) => {
     const words = (topWords || []).map((w) => ({ word: w.word, focus_cluster: w.focus_cluster ?? null })).slice(0, 5);
@@ -1875,7 +1890,7 @@ async function studentView(id, { prevEarned = null, promptReading = null } = {})
     try {
       const res = await api('POST', `/api/students/${st.id}/practice-words`, { words });
       toast(res.added_count ? `נוספו ${res.added_count} מילים מאתגרות לאימון של ${st.first_name} ✨` : 'המילים האלה כבר נמצאות באימון הפעיל');
-      studentView(id);
+      studentView(id, { openPanel: activePanel });
     } catch (e) { toast(e.message); }
   };
   const openPyramidPicker = () => openPyramidPickerModal({
@@ -1883,7 +1898,7 @@ async function studentView(id, { prevEarned = null, promptReading = null } = {})
     readings,
     currentSentence: practice?.student_pyramid_sentence || practice?.pyramid_sentences?.[0]?.sentence || '',
     api, openModal, closeModal, toast,
-    onSaved: () => studentView(id),
+    onSaved: () => studentView(id, { openPanel: activePanel }),
   });
   const startPractice = (game = 'builder', difficulty = 'normal') => openPracticeStudio({
     student: st,
@@ -1891,7 +1906,7 @@ async function studentView(id, { prevEarned = null, promptReading = null } = {})
     initialGame: game,
     difficulty,
     submitPractice: (body) => api('POST', `/api/students/${id}/practice`, body),
-    onUpdated: () => studentView(id),
+    onUpdated: () => studentView(id, { openPanel: activePanel }),
     openModal, closeModal, toast,
   });
   const add = () => readingForm({
@@ -1916,6 +1931,135 @@ async function studentView(id, { prevEarned = null, promptReading = null } = {})
       window.open(`${location.origin}/p/${token}`, '_blank', 'noopener,noreferrer');
     } catch (e) { toast(e.message || 'לא ניתן לפתוח את כרטיס התלמיד'); }
   };
+
+  // Dedicated collapsible tool buttons (all collapsed by default so the teacher card stays clean and scannable).
+  const activeWordsCount = (practice?.words || []).filter((w) => w.status === 'active').length;
+  const openAttentionCount = (attention?.items || []).filter((a) => a.status !== 'resolved').length;
+  const latest4d = profile_4d?.latest || {};
+  const errTotal = error_profile?.counts?.total || 0;
+  const earnedTotal = earnedCount(achievements);
+  const allLevelsTotal = totalLevels(achievements);
+
+  const panels = [
+    {
+      key: 'profile4d',
+      icon: '🧭',
+      title: 'פרופיל 4־ממדי וגרף קצב־דיוק',
+      meta: latest4d.wcpm != null
+        ? `${latest4d.wcpm} מ״ד${latest4d.accuracy != null ? ` · ${latest4d.accuracy}% דיוק` : ''}`
+        : 'טרם נמדד',
+      tone: latest4d.accuracy != null && latest4d.accuracy < 90 ? 'warn' : '',
+      render: () => fourDimProfileSection(st, profile_4d, instructional_group),
+    },
+    {
+      key: 'errors',
+      icon: '🔍',
+      title: 'ניתוח פדגוגי ודפוסי שגיאות',
+      meta: errTotal ? `${errTotal} סימונים${error_profile.recurring_vowels?.[0] ? ` · ${error_profile.recurring_vowels[0].label.split(' ')[0]}` : ''}` : 'ללא סימונים עדיין',
+      tone: errTotal >= 5 ? 'warn' : '',
+      render: () => errorProfileSection(st, error_profile, { onSendTopWords: sendTopErrorWords }),
+    },
+    {
+      key: 'practice',
+      icon: '✨',
+      title: 'אימון מילים ופירמידה',
+      meta: `${activeWordsCount} מילים פעילות · ${practice?.stats?.points || 0} נק׳`,
+      tone: activeWordsCount ? 'ok' : '',
+      render: () => studentPracticeSection(st, readings, practice, {
+        onOpenPicker: openPicker,
+        onOpenPyramidPicker: openPyramidPicker,
+        onStartPractice: startPractice,
+        onReload: () => studentView(id, { openPanel: activePanel }),
+      }),
+    },
+    {
+      key: 'charts',
+      icon: '📊',
+      title: 'גרפי קצב ודקות שבועיות',
+      meta: `השבוע ${stats.week_minutes} דק׳ · ${stats.wcpm_series.length} בדיקות`,
+      tone: '',
+      render: () => chartsSection(stats),
+    },
+    {
+      key: 'attention',
+      icon: '♡',
+      title: 'תשומת לב ומעקב',
+      meta: openAttentionCount ? `${openAttentionCount} מעקבים פתוחים` : 'אין מעקב פתוח',
+      tone: openAttentionCount ? 'warn' : '',
+      render: () => studentAttention(st, attention, () => studentView(id, { openPanel: activePanel })),
+    },
+    {
+      key: 'stickers',
+      icon: '🏅',
+      title: 'אלבום המדבקות',
+      meta: `${earnedTotal} / ${allLevelsTotal} מדבקות`,
+      tone: '',
+      render: () => stickersSection(st, achievements, { inline: true }),
+    },
+    {
+      key: 'parentLink',
+      icon: '🔗',
+      title: 'קישור אישי להורים',
+      meta: st.active ? 'פעיל' : 'מושבת',
+      tone: st.active ? '' : 'warn',
+      render: () => parentLinkSection(st),
+    },
+  ];
+
+  const dockButtons = new Map();
+  const stage = h('div', { class: 'staff-tool-stage', hidden: true });
+
+  const renderPanelStage = (scrollToStage = false) => {
+    for (const [k, btn] of dockButtons.entries()) {
+      const isOpen = k === activePanel;
+      btn.classList.toggle('active', isOpen);
+      btn.setAttribute('aria-expanded', String(isOpen));
+      const arrow = btn.querySelector('.staff-tool-arrow');
+      if (arrow) arrow.textContent = isOpen ? '▴' : '▾';
+    }
+    const def = panels.find((p) => p.key === activePanel);
+    if (!def) {
+      stage.hidden = true;
+      stage.replaceChildren();
+      return;
+    }
+    stage.hidden = false;
+    stage.replaceChildren(
+      h('div', { class: 'staff-stage-bar row spread' },
+        h('span', { class: 'small muted' }, `${def.icon} ${def.title}`),
+        h('button', {
+          type: 'button',
+          class: 'link small',
+          onclick: () => { activePanel = null; renderPanelStage(false); },
+        }, 'סגירה ✕')),
+      def.render());
+    if (scrollToStage) {
+      requestAnimationFrame(() => stage.scrollIntoView({ behavior: 'smooth', block: 'nearest' }));
+    }
+  };
+
+  const toolsDock = h('section', { class: 'staff-tools-dock', 'aria-label': 'כלי מעקב וניתוח פדגוגי' },
+    h('div', { class: 'staff-tools-grid' }, panels.map((p) => {
+      const btn = h('button', {
+        type: 'button',
+        class: `staff-tool-btn${p.tone ? ` tone-${p.tone}` : ''}`,
+        'aria-expanded': 'false',
+        onclick: () => {
+          activePanel = activePanel === p.key ? null : p.key;
+          renderPanelStage(!!activePanel);
+        },
+      },
+      h('span', { class: 'staff-tool-ic', 'aria-hidden': 'true' }, p.icon),
+      h('span', { class: 'staff-tool-text' },
+        h('strong', {}, p.title),
+        h('span', { class: 'staff-tool-meta' }, p.meta)),
+      h('span', { class: 'staff-tool-arrow', 'aria-hidden': 'true' }, '▾'));
+      dockButtons.set(p.key, btn);
+      return btn;
+    })),
+    stage);
+  renderPanelStage(false);
+
   $app.replaceChildren(
     h('p', {}, h('a', { href: '#/' }, '→ חזרה לכל התלמידים')),
     h('section', { class: 'staff-hero' },
@@ -1938,10 +2082,7 @@ async function studentView(id, { prevEarned = null, promptReading = null } = {})
           h('button', { type: 'button', class: 'cta-secondary', onclick: () => studentForm(st, reload) }, 'עריכת פרטים'),
           h('button', { type: 'button', class: 'cta', onclick: add }, '+ רישום קריאה')))),
     statTiles(stats),
-    fourDimProfileSection(st, profile_4d, instructional_group),
-    errorProfileSection(st, error_profile, { onSendTopWords: sendTopErrorWords }),
-    studentPracticeSection(st, readings, practice, { onOpenPicker: openPicker, onOpenPyramidPicker: openPyramidPicker, onStartPractice: startPractice, onReload: () => studentView(id) }),
-    chartsSection(stats),
+    toolsDock,
     h('section', { class: 'card' },
       h('div', { class: 'row spread' }, h('h2', {}, 'יומן קריאה'),
         h('span', { class: 'muted small' }, Object.entries(stats.listeners).map(([k, n]) => `${listenerLabel(k)}: ${n}`).join(' · '))),
@@ -1959,9 +2100,6 @@ async function studentView(id, { prevEarned = null, promptReading = null } = {})
           await api('DELETE', `/api/readings/${r.id}`); toast('נמחק'); reload();
         },
       })),
-    stickersSection(st, achievements, { collapsed: true }),
-    studentAttention(st, attention, reload),
-    parentLinkSection(st),
   );
   const unlocked = prevEarned ? newlyUnlocked(achievements, earned.filter((x) => !prevEarned.includes(x))) : [];
   if (unlocked.length) newStickersModal(st, unlocked);
