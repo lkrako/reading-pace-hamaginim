@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  cleanHebrewWord, extractMarkedWords, extractSentenceForWord, segmentSyllables, detectAffixes, analyzeWord,
+  cleanHebrewWord, extractMarkedWords, extractSentenceForWord, extractSentences,
+  splitSentenceWords, pickCentralSentence, buildTextPyramid, segmentSyllables, detectAffixes, analyzeWord,
   rankForPoints, buildWordPuzzles, buildPatternQuestions, generateLookalikes,
   buildFluencyGrid, generateDistractorSyllables, buildMissingClusterPuzzles,
   buildImpostorPuzzles, buildMemoryDeck, buildWordHunterBoard,
@@ -256,4 +257,36 @@ test('missing vowel, impostor, memory, word hunter, unvocalized, and real-text s
   assert.ok(sents[0].clozeSentence.includes('________'));
   assert.equal(sents[1].kind, 'scramble');
   assert.equal(sents[1].tokens.join(' '), 'מִשְׁפָּחָה שְׂמֵחָה גָּרָה בַּכְּפָר.');
+});
+
+test('extractSentences, pickCentralSentence, and buildTextPyramid build cumulative real-text pyramids', () => {
+  const story = 'בֹּקֶר טוֹב.\nיוֹם אֶחָד הָלַךְ הַיֶּלֶד עִם הַחֲבֵרִים לַגַּן.\nכֻּלָּם שִׂחֲקוּ בַּכַּדּוּר הַכָּחוֹל וְצָחֲקוּ מְאֹד!\nבָּעֶרֶב חָזְרוּ הַבַּיְתָה.';
+  const extracted = extractSentences(story);
+  assert.equal(extracted.length, 3); // "בֹּקֶר טוֹב." has only 2 words so excluded from pyramid list
+  assert.equal(extracted[0].sentence, 'יוֹם אֶחָד הָלַךְ הַיֶּלֶד עִם הַחֲבֵרִים לַגַּן.');
+  assert.equal(extracted[0].wordCount, 7);
+
+  const central = pickCentralSentence(story);
+  assert.ok(extracted.some((e) => e.sentence === central), 'central sentence must come verbatim from the text');
+
+  // Standalone dash attaches to previous word; maqaf stays intact as one reading unit.
+  assert.deepEqual(splitSentenceWords('כָּל־הַיְּלָדִים צָחֲקוּ – מְאֹד!'), ['כָּל־הַיְּלָדִים', 'צָחֲקוּ –', 'מְאֹד!']);
+
+  const pyr = buildTextPyramid('יוֹם אֶחָד הָלַךְ הַיֶּלֶד לַגַּן.', {
+    title: 'בַּגַּן',
+    practiceWords: [{ word: 'הַיֶּלֶד' }],
+  });
+  assert.equal(pyr.title, 'בַּגַּן');
+  assert.equal(pyr.steps.length, 5);
+  assert.deepEqual(pyr.steps.map((s) => s.text), [
+    'יוֹם',
+    'יוֹם אֶחָד',
+    'יוֹם אֶחָד הָלַךְ',
+    'יוֹם אֶחָד הָלַךְ הַיֶּלֶד',
+    'יוֹם אֶחָד הָלַךְ הַיֶּלֶד לַגַּן.',
+  ]);
+  assert.equal(pyr.steps[3].newWord, 'הַיֶּלֶד');
+  assert.equal(pyr.steps[3].words[3].isNew, true);
+  assert.equal(pyr.steps[3].words[3].isPracticeWord, true);
+  assert.equal(buildTextPyramid('שָׁלוֹם לָכֶם'), null); // fewer than 3 words -> null
 });

@@ -284,3 +284,67 @@ test('standard practice words on a library text auto-assign on reading and sync 
   const famC2 = await call('GET', `/api/family/${tokenC}`);
   assert.deepEqual(famC2.data.practice.words.map((w) => w.word).sort(), ['חֲבֵרִים', 'טִיְּלָה', 'מִשְׁפָּחָה'].sort());
 });
+
+test('real-text central pyramid sentences flow from text library and student override to parent card and score without word deck', async () => {
+  const kidD = (await call('POST', '/api/students', { cookie: teacher, body: { first_name: 'אורי', last_name: 'רון', gender: 'm' } })).data.id;
+  const tokenD = (await call('GET', `/api/students/${kidD}/parent-link`, { cookie: teacher })).data.token;
+
+  const central = 'הַכֶּלֶב הַקָּטָן רָץ מַהֵר אֶל הַגַּן הַיָּרוֹק.';
+  const story = `בֹּקֶר שִׁמְשִׁי יָפֶה.\n${central}\nשָׁם הוּא מָצָא כַּדּוּר אָדֹם.`;
+
+  // Reject pyramid sentence shorter than 3 words.
+  assert.equal((await call('POST', '/api/texts', {
+    cookie: teacher, body: { title: 'בדיקה', content: story, pyramid_sentence: 'שָׁלוֹם לָךְ' },
+  })).status, 400);
+
+  const pyrTextId = (await call('POST', '/api/texts', {
+    cookie: teacher,
+    body: { title: 'הַכֶּלֶב בַּגַּן', level: 'ב', content: story, pyramid_sentence: central },
+  })).data.id;
+
+  // Student reads the text (no practice words assigned yet!).
+  const readRes = await call('POST', `/api/students/${kidD}/readings`, {
+    cookie: teacher,
+    body: { read_on: '2026-11-14', listener_type: 'homeroom', minutes: 5, text_id: pyrTextId, timed_words: 15, timed_seconds: 60, errors: 0 },
+  });
+  assert.equal(readRes.status, 200);
+
+  // Parent card automatically gets the text's central pyramid sentence with zero staff/internal fields leaked.
+  const fam1 = await call('GET', `/api/family/${tokenD}`);
+  assert.equal(fam1.status, 200);
+  assert.equal(fam1.data.practice.words.length, 0);
+  assert.deepEqual(fam1.data.practice.pyramid_sentences, [{ sentence: central, title: 'הַכֶּלֶב בַּגַּן' }]);
+  assert.equal(fam1.data.student.pyramid_sentence, undefined);
+  assert.equal(fam1.data.practice.student_pyramid_sentence, undefined);
+
+  // Student completes pyramid practice even with an empty word deck!
+  const p1 = await call('POST', `/api/family/${tokenD}/practice`, {
+    body: { game_type: 'pyramid', difficulty: 'normal', duration_ms: 18000, pyramid_steps: 7, results: [] },
+  });
+  assert.equal(p1.status, 200);
+  assert.equal(p1.data.points_earned, 30);
+  assert.equal(p1.data.beat_record, false);
+  assert.equal(p1.data.practice.stats.best_pyramid_ms, 18000);
+
+  // Second run faster in challenge mode beats personal best: (30 + 15) * 2 = 90 pts!
+  const p2 = await call('POST', `/api/family/${tokenD}/practice`, {
+    body: { game_type: 'pyramid', difficulty: 'challenge', duration_ms: 14000, pyramid_steps: 7, improved_round: true, results: [] },
+  });
+  assert.equal(p2.status, 200);
+  assert.equal(p2.data.beat_record, true);
+  assert.equal(p2.data.points_earned, 90);
+  assert.equal(p2.data.practice.stats.best_pyramid_ms, 14000);
+
+  // Teacher can also pick/override a student-specific central pyramid sentence, and edit pyramid_sentence on an already-read text.
+  const custom = 'שָׁם הוּא מָצָא כַּדּוּר אָדֹם.';
+  const setCustom = await call('PUT', `/api/students/${kidD}/pyramid-sentence`, {
+    cookie: teacher, body: { pyramid_sentence: custom },
+  });
+  assert.equal(setCustom.status, 200);
+  assert.equal(setCustom.data.practice.pyramid_sentences[0].sentence, custom);
+
+  const editText = await call('PUT', `/api/texts/${pyrTextId}`, {
+    cookie: teacher, body: { title: 'הַכֶּלֶב בַּגַּן', level: 'ב', content: story, pyramid_sentence: custom },
+  });
+  assert.equal(editText.status, 200);
+});

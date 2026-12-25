@@ -599,6 +599,7 @@ body.family .topbar { position: static; }
 .pw-game-memory { border-color: #e9d5ff; background: #faf5ff; }
 .pw-game-unvocalized { border-color: #c7d2fe; background: #eef2ff; }
 .pw-game-fluency_grid { border-color: #bfdbfe; background: #eff6ff; }
+.pw-game-pyramid { border-color: #fde68a; background: #fffbeb; }
 .pw-game-sentences { border-color: #bbf7d0; background: #f0fdf4; }
 .pw-game-tile.challenge { box-shadow: inset 0 0 0 1px rgba(234, 88, 12, .22); }
 .pw-game-icon { font-size: 2rem; line-height: 1.1; flex: none; }
@@ -749,6 +750,71 @@ body.family .topbar { position: static; }
 }
 .pw-sent-slot.target, .pw-sent-tile.target { border-color: #0f766e; background: #f0fdfa; }
 .pw-sent-slot, .pw-sent-tile { font-size: clamp(1.4rem, 4.2vw, 1.85rem); padding: .2rem .75rem; }
+
+/* Real-Text Central Sentence Pyramid (RTL right-edge aligned growing pyramid) */
+.pw-rec-pyr { background: #fffbeb; color: #b45309; border-color: #fde68a; }
+.pw-pyr-switch { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
+.pw-pyr-tab {
+  border: 1.5px solid #e2d8c8; background: #fff; border-radius: 999px;
+  padding: .25rem .75rem; font-size: .84rem; font-weight: 700; color: var(--muted);
+}
+.pw-pyr-tab.on { border-color: var(--pw-gold); background: #fef3c7; color: #92400e; }
+.pw-pyramid { display: flex; flex-direction: column; align-items: stretch; gap: .45rem; }
+.pw-pyr-row {
+  display: flex; align-items: baseline; gap: .6rem;
+  padding: .5rem .8rem; border-radius: 16px; border: 2px solid transparent;
+  background: #fff; transition: background .15s, border-color .15s, transform .15s, opacity .15s;
+}
+.pw-pyr-row.done { background: #f0fdf4; border-color: #bbf7d0; }
+.pw-pyramid.challenge .pw-pyr-row.done { opacity: .45; }
+.pw-pyr-row.current {
+  border-color: var(--pw-gold); background: #fffbeb; cursor: pointer;
+  box-shadow: 0 8px 18px -12px rgba(217, 119, 6, .55);
+}
+.pw-pyr-num {
+  flex: none; width: 1.65rem; height: 1.65rem; border-radius: 50%;
+  display: inline-grid; place-items: center; font-size: .8rem; font-weight: 800;
+  background: #f1ebe1; color: var(--muted);
+}
+.pw-pyr-row.done .pw-pyr-num { background: #dcfce7; color: #166534; }
+.pw-pyr-row.current .pw-pyr-num { background: var(--pw-gold); color: #fff; }
+.pw-pyr-words {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: .32rem .48rem;
+  font-family: var(--pw-serif); font-size: clamp(1.5rem, 4.4vw, 2.15rem);
+  font-weight: 700; line-height: 1.65; color: var(--pw-ink);
+}
+.pw-pyr-row.done .pw-pyr-words { font-size: clamp(1.25rem, 3.6vw, 1.65rem); color: #166534; }
+.pw-pyr-word { border-radius: 10px; padding: 0 .2em; }
+.pw-pyr-word.speakable {
+  border: none; background: transparent; font: inherit; color: inherit; cursor: pointer;
+}
+.pw-pyr-word.speakable:hover { background: rgba(217, 119, 6, .12); }
+.pw-pyr-word.new { background: #fde68a; color: #78350f; box-shadow: inset 0 -3px 0 #d97706; }
+.pw-pyr-word.practice { text-decoration: underline 3px #0f766e; text-underline-offset: 6px; }
+.pw-pyr-full-quote {
+  font-family: var(--pw-serif); font-size: clamp(1.6rem, 4.6vw, 2.2rem); font-weight: 700;
+  line-height: 1.75; color: var(--pw-ink); padding: .75rem 1.1rem;
+  background: #fff; border: 2px solid #fde68a; border-radius: 18px;
+}
+
+/* Pyramid sentence picker (Text form & Student modal & Staff card) */
+.pw-pyr-pick-list { display: grid; gap: .4rem; max-height: 28vh; overflow-y: auto; padding: .15rem; }
+.pw-pyr-pick-item {
+  display: flex; align-items: center; justify-content: space-between; gap: .6rem; text-align: start;
+  padding: .5rem .8rem; border-radius: 14px; border: 2px solid #e2d8c8; background: #fff;
+}
+.pw-pyr-pick-item:hover { border-color: var(--pw-gold); background: #fffdf5; }
+.pw-pyr-pick-item.on { border-color: var(--pw-gold); background: #fef3c7; box-shadow: 0 0 0 2px rgba(217, 119, 6, .18); }
+.pw-pyr-pick-text {
+  font-family: var(--pw-serif); font-size: 1.35rem; font-weight: 700; line-height: 1.5; color: var(--pw-ink);
+}
+.pw-staff-pyramid {
+  margin-top: .65rem; padding: .6rem .85rem; border-radius: 14px;
+  background: #fffbeb; border: 1.5px solid #fde68a; display: grid; gap: .2rem;
+}
+.pw-staff-pyr-text {
+  font-family: var(--pw-serif); font-size: 1.45rem; font-weight: 700; line-height: 1.55; color: var(--pw-ink);
+}
 
 @media (max-width: 600px) {
   .pw-options-3 { grid-template-columns: repeat(2, 1fr); }

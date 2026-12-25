@@ -66,6 +66,101 @@ export function extractSentenceForWord(textContent, wordIndex) {
 }
 
 /**
+ * Splits a Hebrew text into real sentences (preserving nikud and punctuation).
+ * Never invents text; returns [{ sentence, words, wordCount }].
+ */
+export function extractSentences(textContent) {
+  const raw = String(textContent || '').replace(/\r\n?/g, '\n').trim();
+  if (!raw) return [];
+  const chunks = [];
+  for (const line of raw.split('\n')) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    const parts = trimmed.match(/[^.!?؟…]+[.!?؟…]*["״׳']*/g) || [trimmed];
+    for (const p of parts) {
+      const cleaned = p.replace(/\s+/g, ' ').trim();
+      if (!cleaned) continue;
+      const words = splitSentenceWords(cleaned);
+      if (words.length >= 3) chunks.push({ sentence: cleaned, words, wordCount: words.length });
+    }
+  }
+  return chunks;
+}
+
+/**
+ * Splits a single real sentence into readable display words for a pyramid,
+ * keeping nikud, maqaf-joined expressions, and attached punctuation intact,
+ * and attaching standalone punctuation/dashes to the preceding word.
+ */
+export function splitSentenceWords(sentence) {
+  const rawParts = String(sentence || '').trim().split(/\s+/).filter(Boolean);
+  const words = [];
+  for (const part of rawParts) {
+    if (HEBREW_LETTER.test(part) || /[0-9A-Za-z]/.test(part)) {
+      words.push(part);
+    } else if (words.length) {
+      words[words.length - 1] += ` ${part}`;
+    }
+  }
+  return words;
+}
+
+/**
+ * Picks ONE central real sentence from a library text for pyramid fluency reading.
+ * Prefers a 5–9 word sentence near the middle of the text; falls back cleanly to 3–12 words
+ * or the opening 8 words if the text has no punctuation boundaries. Never invents text.
+ */
+export function pickCentralSentence(textContent) {
+  const sentences = extractSentences(textContent);
+  if (!sentences.length) {
+    const words = splitSentenceWords(String(textContent || '').replace(/\s+/g, ' '));
+    return words.length >= 3 ? words.slice(0, Math.min(8, words.length)).join(' ') : '';
+  }
+  const ideal = sentences.filter((s) => s.wordCount >= 5 && s.wordCount <= 9);
+  const pool = ideal.length ? ideal : sentences.filter((s) => s.wordCount >= 3 && s.wordCount <= 12);
+  if (pool.length) {
+    const mid = Math.floor((pool.length - 1) / 2);
+    return pool[mid].sentence;
+  }
+  return sentences[0].words.slice(0, 8).join(' ');
+}
+
+/**
+ * Builds a cumulative word-by-word pyramid from ONE real central sentence of a text:
+ * Step 1: [w1]
+ * Step 2: [w1, w2]
+ * ...
+ * Step N: [w1, ..., wN]
+ */
+export function buildTextPyramid(sentence, { title = '', practiceWords = [] } = {}) {
+  const raw = String(sentence || '').replace(/\s+/g, ' ').trim();
+  const words = splitSentenceWords(raw).slice(0, 14);
+  if (words.length < 3) return null;
+  const practicePlains = new Set(
+    (practiceWords || []).map((w) => stripNikud(cleanHebrewWord(typeof w === 'string' ? w : w?.word))).filter(Boolean),
+  );
+  const steps = words.map((_, i) => {
+    const slice = words.slice(0, i + 1);
+    return {
+      stepIndex: i,
+      words: slice.map((w, wi) => ({
+        text: w,
+        isNew: wi === i,
+        isPracticeWord: practicePlains.has(stripNikud(cleanHebrewWord(w))),
+      })),
+      newWord: words[i],
+      text: slice.join(' '),
+    };
+  });
+  return {
+    sentence: words.join(' '),
+    title: String(title || '').trim(),
+    words,
+    steps,
+  };
+}
+
+/**
  * Extracts deduplicated challenging words from a library text + teacher's reading_marks.
  * Returns [{ word, plain, reasons: ('word'|'phrase'|'vowel')[], focusCluster: number|null, count, firstIndex, contextSentence }]
  */

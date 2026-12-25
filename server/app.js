@@ -16,6 +16,7 @@ const LOGIN_FAILURE_COOKIE = 'rc_login_failure';
 export const DEFAULT_OWNER_EMAIL = 'lkrako@gmail.com';
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 import { isStaffListener, isFamilyListener } from '../public/scales.js';
+import { pickCentralSentence, splitSentenceWords } from '../public/hebrew-words.js';
 const TOKEN_RE = /^[A-Za-z0-9_-]{32}$/;
 
 class HttpError extends Error {
@@ -250,6 +251,14 @@ function parseTextPracticeWords(raw) {
   } catch { return []; }
 }
 
+function validatePyramidSentence(raw) {
+  const s = str(raw, 260);
+  if (!s) return null;
+  const words = splitSentenceWords(s);
+  if (words.length < 3) throw new HttpError(400, 'משפט לפירמידה חייב לכלול לפחות 3 מילים בעברית');
+  return s.replace(/\s+/g, ' ');
+}
+
 // ---------- app ----------
 
 /**
@@ -341,8 +350,56 @@ export function createApp(dbOrPromise, {
     );
     const activeCount = words.filter((w) => w.status === 'active').length;
     const masteredCount = words.filter((w) => w.status === 'mastered' || w.mastery >= 3).length;
+
+    // Collect real central pyramid sentences (never invented!):
+    // 1. Custom student sentence (if staff set one)
+    // 2. Explicit central pyramid sentences on library texts this student has read
+    // 3. Fallback: auto-picked central sentence from the most recently read library text
+    // 4. Fallback: real context_sentence from active practice_words
+    const pyramidSentences = [];
+    const seenSentences = new Set();
+    const pushPyramid = (sentence, title, source) => {
+      const clean = String(sentence || '').replace(/\s+/g, ' ').trim();
+      if (!clean || seenSentences.has(clean) || splitSentenceWords(clean).length < 3) return;
+      seenSentences.add(clean);
+      const entry = { sentence: clean, title: title || '' };
+      if (!forParent) entry.source = source;
+      pyramidSentences.push(entry);
+    };
+
+    const stRow = await db.one('SELECT pyramid_sentence FROM students WHERE id = $1', [studentId]);
+    if (stRow?.pyramid_sentence) pushPyramid(stRow.pyramid_sentence, 'משפט מהמורה', 'student');
+
+    const readTexts = await db.query(
+      `SELECT DISTINCT ON (t.id) t.id, t.title, t.content, t.pyramid_sentence, r.read_on, r.id AS reading_id
+       FROM readings r JOIN texts t ON t.id = r.text_id
+       WHERE r.student_id = $1 AND r.text_id IS NOT NULL
+       ORDER BY t.id, r.read_on DESC, r.id DESC`,
+      [studentId],
+    );
+    readTexts.sort((a, b) => String(b.read_on).localeCompare(String(a.read_on)) || b.reading_id - a.reading_id);
+    for (const t of readTexts) {
+      if (t.pyramid_sentence) pushPyramid(t.pyramid_sentence, t.title, 'text');
+    }
+    if (!pyramidSentences.length && readTexts.length) {
+      const picked = pickCentralSentence(readTexts[0].content);
+      if (picked) pushPyramid(picked, readTexts[0].title, 'auto_text');
+    }
+    if (!pyramidSentences.length) {
+      const withCtx = words.filter((w) => w.status === 'active' && w.context_sentence && splitSentenceWords(w.context_sentence).length >= 3);
+      if (withCtx.length) {
+        const best = withCtx.find((w) => {
+          const n = splitSentenceWords(w.context_sentence).length;
+          return n >= 4 && n <= 9;
+        }) || withCtx[0];
+        pushPyramid(best.context_sentence, 'מהטקסט שקראנו', 'word_context');
+      }
+    }
+
     return {
       words,
+      pyramid_sentences: pyramidSentences.slice(0, 6),
+      student_pyramid_sentence: forParent ? undefined : (stRow?.pyramid_sentence || null),
       stats: {
         points: agg?.points ?? 0,
         sessions: agg?.sessions ?? 0,
@@ -360,8 +417,11 @@ export function createApp(dbOrPromise, {
     if (!gameType || !PRACTICE_GAMES.has(gameType)) throw new HttpError(400, 'סוג משחק לא תקין');
     const difficulty = PRACTICE_DIFFICULTIES.has(body?.difficulty) ? body.difficulty : 'normal';
     const durationMs = int(body?.duration_ms, { min: 1000, max: 600_000, name: 'משך זמן' });
+    const pyramidSteps = int(body?.pyramid_steps, { min: 2, max: 25, name: 'שלבי פירמידה' });
     const playedOn = body?.played_on && isDate(String(body.played_on)) ? String(body.played_on) : israelToday();
-    if (!Array.isArray(body?.results) || !body.results.length || body.results.length > 20) {
+    const rawResults = Array.isArray(body?.results) ? body.results : [];
+    const allowEmptyResults = gameType === 'pyramid' && pyramidSteps !== null;
+    if ((!rawResults.length && !allowEmptyResults) || rawResults.length > 20) {
       throw new HttpError(400, 'חסרות תוצאות תרגול');
     }
     const ownedRows = await db.query(
@@ -370,7 +430,7 @@ export function createApp(dbOrPromise, {
     );
     const owned = new Map(ownedRows.map((r) => [r.id, r]));
     const dedup = new Map();
-    for (const entry of body.results) {
+    for (const entry of rawResults) {
       const wid = int(entry?.word_id, { min: 1, max: 1e9, name: 'מילה' });
       if (!wid || !owned.has(wid)) throw new HttpError(404, 'מילת האימון לא נמצאה');
       const prev = dedup.get(wid);
@@ -379,7 +439,7 @@ export function createApp(dbOrPromise, {
       if (!prev || (correct && !prev.correct)) dedup.set(wid, { word_id: wid, correct, first_try: firstTry });
     }
     const entries = [...dedup.values()];
-    if (!entries.length) throw new HttpError(400, 'חסרות תוצאות תרגול');
+    if (!entries.length && !allowEmptyResults) throw new HttpError(400, 'חסרות תוצאות תרגול');
 
     // Check previous personal best time for timed fluency games (server-side truth).
     let prevBestMs = null;
@@ -402,15 +462,19 @@ export function createApp(dbOrPromise, {
       else if (gameType === 'builder') basePoints += 15 + (e.first_try ? 5 : 0);
       else if (gameType === 'missing_vowel') basePoints += 20 + (e.first_try ? 5 : 0);
       else if (gameType === 'patterns' || gameType === 'flash' || gameType === 'impostor' || gameType === 'word_hunter' || gameType === 'unvocalized') basePoints += 20;
-      else if (gameType === 'pyramid' || gameType === 'sentences') basePoints += 25;
+      else if (gameType === 'sentences') basePoints += 25;
       else if (gameType === 'memory') basePoints += 15;
     }
     if (gameType === 'fluency_grid' && correctCount > 0) basePoints = 30;
+    if (gameType === 'pyramid') {
+      basePoints = pyramidSteps !== null ? (pyramidSteps >= 6 ? 30 : 25) : Math.max(25, correctCount * 25);
+      if (pyramidSteps !== null) correctCount = pyramidSteps;
+    }
 
     let bonus = 0;
-    if (gameType === 'fluency_grid' && (beatRecord || body?.improved_round)) bonus += 15;
+    if ((gameType === 'fluency_grid' || gameType === 'pyramid') && (beatRecord || body?.improved_round)) bonus += 15;
     else if (gameType === 'memory' && body?.efficient) bonus += 15;
-    else if (gameType !== 'cards' && gameType !== 'fluency_grid' && gameType !== 'memory' && correctCount >= 3 && correctCount === entries.length) bonus += 15;
+    else if (gameType !== 'cards' && gameType !== 'fluency_grid' && gameType !== 'memory' && gameType !== 'pyramid' && correctCount >= 3 && correctCount === entries.length) bonus += 15;
 
     const multiplier = difficulty === 'challenge' && gameType !== 'cards' ? 2 : 1;
     const points = Math.min(500, (basePoints + bonus) * multiplier);
@@ -434,10 +498,11 @@ export function createApp(dbOrPromise, {
       }
     }
 
+    const totalCount = gameType === 'pyramid' && pyramidSteps !== null ? pyramidSteps : entries.length;
     const session = await db.one(
       `INSERT INTO practice_sessions (student_id, game_type, difficulty, duration_ms, points, correct_count, total_count, word_ids, played_on)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *`,
-      [studentId, gameType, difficulty, durationMs, points, correctCount, entries.length, JSON.stringify(entries.map((e) => e.word_id)), playedOn],
+      [studentId, gameType, difficulty, durationMs, points, correctCount, totalCount, JSON.stringify(entries.map((e) => e.word_id)), playedOn],
     );
     return { session, points_earned: points, bonus: bonus * multiplier, multiplier, difficulty, beat_record: beatRecord, prev_best_ms: prevBestMs };
   }
@@ -452,6 +517,7 @@ export function createApp(dbOrPromise, {
     delete s.access_token;
     if (forParent) {
       delete s.notes; // staff-only
+      delete s.pyramid_sentence; // exposed cleanly via practice.pyramid_sentences
       for (const r of readings) {
         delete r.created_by_name; delete r.created_by;
         // Professional assessments stay with the staff; families see the pace result only.
@@ -787,6 +853,13 @@ export function createApp(dbOrPromise, {
     return { ...outcome, practice: await practiceFor(db, student.id, { forParent: false }) };
   });
 
+  route('PUT', '/api/students/(\\d+)/pyramid-sentence', async ({ db, params, body }) => {
+    const student = await loadStudent(db, params[0]);
+    const sentence = validatePyramidSentence(body?.pyramid_sentence);
+    await db.query('UPDATE students SET pyramid_sentence = $1 WHERE id = $2', [sentence, student.id]);
+    return { pyramid_sentence: sentence, practice: await practiceFor(db, student.id, { forParent: false }) };
+  });
+
   // ----- text library (school staff) -----
   const countWords = (t) => t.replace(/\u05BE/g, ' ').split(/\s+/)
     .filter((w) => /[\u05D0-\u05EA0-9A-Za-z]/.test(w)).length;
@@ -798,18 +871,19 @@ export function createApp(dbOrPromise, {
     return {
       title, level: str(b.level, 40), content, word_count: countWords(content),
       practice_words: validateTextPracticeWords(b.practice_words),
+      pyramid_sentence: validatePyramidSentence(b.pyramid_sentence),
     };
   }
 
   route('GET', '/api/texts', async ({ db }) => {
-    const rows = await db.query(`SELECT t.id, t.title, t.level, t.word_count, t.practice_words, t.active, t.created_at, u.display_name AS created_by_name,
+    const rows = await db.query(`SELECT t.id, t.title, t.level, t.word_count, t.practice_words, t.pyramid_sentence, t.active, t.created_at, u.display_name AS created_by_name,
         (SELECT count(*)::int FROM readings r WHERE r.text_id = t.id) AS times_read
       FROM texts t LEFT JOIN users u ON u.id = t.created_by ORDER BY t.active DESC, t.created_at DESC`);
     return { texts: rows.map((t) => ({ ...t, practice_words: parseTextPracticeWords(t.practice_words) })) };
   });
 
   route('GET', '/api/texts/(\\d+)', async ({ db, params }) => {
-    const t = await db.one('SELECT id, title, level, content, word_count, practice_words, active FROM texts WHERE id = $1', [Number(params[0])]);
+    const t = await db.one('SELECT id, title, level, content, word_count, practice_words, pyramid_sentence, active FROM texts WHERE id = $1', [Number(params[0])]);
     if (!t) throw new HttpError(404, 'הטקסט לא נמצא');
     return { text: { ...t, practice_words: parseTextPracticeWords(t.practice_words) } };
   });
@@ -817,9 +891,9 @@ export function createApp(dbOrPromise, {
   route('POST', '/api/texts', { maxBody: 200_000 }, async ({ db, body, user }) => {
     const t = validateText(body);
     const row = await db.one(
-      `INSERT INTO texts (title, level, content, word_count, practice_words, created_by)
-       VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
-      [t.title, t.level, t.content, t.word_count, t.practice_words, user.id],
+      `INSERT INTO texts (title, level, content, word_count, practice_words, pyramid_sentence, created_by)
+       VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
+      [t.title, t.level, t.content, t.word_count, t.practice_words, t.pyramid_sentence, user.id],
     );
     return { id: row.id };
   });
@@ -832,12 +906,12 @@ export function createApp(dbOrPromise, {
     const t = validateText(body);
     if (used) {
       const cur = await db.one('SELECT content FROM texts WHERE id = $1', [id]);
-      if (cur.content !== t.content) throw new HttpError(409, 'כבר הקריאו את הטקסט הזה, ולכן אי אפשר לשנות את התוכן שלו (אפשר לשנות שם, רמה ומילות אימון). כדי לשנות תוכן, יוצרים טקסט חדש.');
+      if (cur.content !== t.content) throw new HttpError(409, 'כבר הקריאו את הטקסט הזה, ולכן אי אפשר לשנות את התוכן שלו (אפשר לשנות שם, רמה, משפט פירמידה ומילות אימון). כדי לשנות תוכן, יוצרים טקסט חדש.');
     }
     const active = body.active === undefined ? true : !!body.active;
     await db.query(
-      'UPDATE texts SET title = $1, level = $2, content = $3, word_count = $4, practice_words = $5, active = $6 WHERE id = $7',
-      [t.title, t.level, t.content, t.word_count, t.practice_words, active, id],
+      'UPDATE texts SET title = $1, level = $2, content = $3, word_count = $4, practice_words = $5, pyramid_sentence = $6, active = $7 WHERE id = $8',
+      [t.title, t.level, t.content, t.word_count, t.practice_words, t.pyramid_sentence, active, id],
     );
     let syncedStudents = 0;
     const stdWords = parseTextPracticeWords(t.practice_words);
