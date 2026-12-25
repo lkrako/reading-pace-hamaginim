@@ -100,6 +100,240 @@ export function suggestComprehensionLevel(questions = [], answers = []) {
   };
 }
 
+// ---------- Automatic Hebrew reading comprehension question generator ----------
+
+const PLACE_PATTERNS = [
+  /ב(?:בית ה?[א-ת"״׳']+|בית־[א-ת]+)/,
+  /ב(?:גן|יער|כיתה|חצר|שוק|ים|עיר|כפר|שדה|ספרייה|ספריה|מסעדה|חדר|פארק|רחוב|חנות|מרפאה|מוזיאון|רכבת|אוטובוס|טבע|מושב|קיבוץ)(?=[\s.,!?־]|$)/,
+];
+
+const TIME_PATTERNS = [
+  /בשעת [א-ת]+\s+[א-ת]+/,
+  /(?:בבוקר|בערב|בצהריים|בצהרים|בלילה|יום אחד|למחרת|בחורף|בקיץ|באביב|בסתיו|בשבת|בחופש|בסוף השבוע)(?=[\s.,!?־]|$)/,
+];
+
+const ACTION_VERBS_RE = /(?:^|[\s,"״(])(אמר|אמרה|ענה|ענתה|שאל|שאלה|ביקש|ביקשה|הזמין|הזמינה|חשב|חשבה|נכנס|נכנסה|יצא|יצאה|הלך|הלכה|פנה|פנתה|לקח|לקחה|ראה|ראתה|דיבר|דיברה|הגיש|הגישה|החליט|החליטה)\s+(?:לו\s+|לה\s+|להם\s+)?(בעל\s+בית\s+ה[א-ת]+|בעל\s+ה[א-ת]+|ה?[א-ת]{2,14})/g;
+
+const NON_CHARACTER_WORDS = new Set([
+  'את', 'אל', 'על', 'עם', 'מן', 'אחר', 'אחרי', 'לפני', 'כאשר', 'אבל', 'אך', 'כי', 'אם', 'לא', 'כן',
+  'עוד', 'שוב', 'גם', 'רק', 'כל', 'זה', 'זו', 'זאת', 'הוא', 'היא', 'הם', 'הן', 'שלו', 'שלה', 'לה', 'לו',
+  'לעצמו', 'לעצמה', 'בקול', 'בכעס', 'בשמחה', 'ברצון', 'באדיבות', 'מייד', 'מיד', 'פתאום', 'לפתע',
+  'אחד', 'אחת', 'שני', 'שתי', 'עכשיו', 'קודם', 'כבר', 'מאוד', 'מאד', 'יחד', 'אצלי', 'כאן', 'שם',
+  'אליו', 'אליה', 'עליו', 'עליה', 'אותו', 'אותה', 'אותם', 'שלום', 'תודה', 'בבקשה',
+]);
+
+const FEM_VERBS = new Set(['אמרה', 'ענתה', 'שאלה', 'ביקשה', 'הזמינה', 'חשבה', 'נכנסה', 'יצאה', 'הלכה', 'פנתה', 'לקחה', 'ראתה', 'דיברה', 'הגישה', 'החליטה']);
+const PROBLEM_CUE_RE = /(?:לא יכל|לא יכול|אין לי|אבל|אך |לפתע|פתאום|בעיה|התקש|נבהל|פחד|כעס|דאג|רעב|עצוב|שכח|איבד|נשבר|איננה|איננו)/;
+const DIALOGUE_CUE_RE = /["״']|(?:אמר|אמרה|ענה|ענתה|שאל|שאלה|ביקש|ביקשה|דיבר|דיברה)/;
+
+function splitNarrativeSentences(title, content) {
+  const plainTitle = stripNikud(String(title || '')).replace(/[^\u05D0-\u05EA0-9\s]/g, '').replace(/\s+/g, ' ').trim();
+  const lines = String(content || '').replace(/\r\n?/g, '\n').split('\n').map((l) => l.trim()).filter(Boolean);
+  // Drop a leading line that merely repeats the title.
+  if (lines.length > 1) {
+    const firstPlain = stripNikud(lines[0]).replace(/[^\u05D0-\u05EA0-9\s]/g, '').replace(/\s+/g, ' ').trim();
+    if (firstPlain && (firstPlain === plainTitle || (firstPlain.split(/\s+/).length <= 3 && !/[.!?]$/.test(lines[0])))) {
+      lines.shift();
+    }
+  }
+  const body = lines.join('\n');
+  const out = [];
+  for (const para of body.split('\n')) {
+    const parts = para.match(/[^.!?؟…]+[.!?؟…]*["״׳']*/g) || [para];
+    for (const p of parts) {
+      const cleaned = p.replace(/\s+/g, ' ').trim();
+      if (cleaned && stripNikud(cleaned).split(/\s+/).filter((w) => /[\u05D0-\u05EA]/.test(w)).length >= 2) {
+        out.push(cleaned);
+      }
+    }
+  }
+  return out;
+}
+
+const trimQuote = (s, max = 115) => {
+  const clean = stripNikud(String(s || '')).replace(/\s+/g, ' ').trim();
+  return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean;
+};
+
+/**
+ * Generates 4 tailored Hebrew reading-comprehension questions directly from a library text:
+ * 2 literal (איתור מידע גלוי), 1 inferential (הסקה והבנה משתמעת), 1 evaluative (הערכה ודעה אישית),
+ * each with a concise teacher answer key pulled from the text.
+ */
+export function generateComprehensionQuestions(title = '', content = '') {
+  const sentences = splitNarrativeSentences(title, content);
+  if (!sentences.length) return [];
+
+  const cleanTitle = stripNikud(String(title || '')).replace(/\s+/g, ' ').trim();
+  const plainFull = stripNikud(sentences.join(' '));
+  const plainTitleAndStart = `${cleanTitle} ${stripNikud(sentences.slice(0, 2).join(' '))}`;
+
+  // 1. Detect setting (place / time)
+  let place = null;
+  for (const re of PLACE_PATTERNS) {
+    const m = plainTitleAndStart.match(re);
+    if (m) { place = m[0].trim(); break; }
+  }
+  let time = null;
+  for (const re of TIME_PATTERNS) {
+    const m = plainTitleAndStart.match(re);
+    if (m) { time = m[0].trim(); break; }
+  }
+
+  // 2. Detect characters & verb actions
+  const charCounts = new Map();
+  const charGender = new Map();
+  let firstAsk = null;
+  let firstRequest = null;
+
+  // Check title pairs like "השועל והחסידה"
+  const titlePair = cleanTitle.match(/^(ה[א-ת]{2,12})\s+ו(ה[א-ת]{2,12})$/);
+  if (titlePair) {
+    charCounts.set(titlePair[1], 3);
+    charCounts.set(titlePair[2], 3);
+  }
+
+  for (const sent of sentences) {
+    const pSent = stripNikud(sent);
+    ACTION_VERBS_RE.lastIndex = 0;
+    let m;
+    while ((m = ACTION_VERBS_RE.exec(pSent)) !== null) {
+      const verb = m[1];
+      const rawCand = m[2].replace(/^[^\u05D0-\u05EA]+|[^\u05D0-\u05EA]+$/g, '');
+      if (!rawCand || NON_CHARACTER_WORDS.has(rawCand) || rawCand.length < 2) continue;
+      charCounts.set(rawCand, (charCounts.get(rawCand) || 0) + 1);
+      if (!charGender.has(rawCand)) charGender.set(rawCand, FEM_VERBS.has(verb) ? 'f' : 'm');
+      if (!firstAsk && (verb === 'שאל' || verb === 'שאלה')) {
+        firstAsk = { verb, actor: rawCand, sentence: sent };
+      }
+      if (!firstRequest && (verb === 'ביקש' || verb === 'ביקשה' || verb === 'הזמין' || verb === 'הזמינה')) {
+        firstRequest = { verb, actor: rawCand, sentence: sent };
+      }
+    }
+  }
+  const characters = [...charCounts.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .map(([name]) => name)
+    .filter((name, idx, arr) => !arr.some((other, oi) => oi < idx && (other === `ה${name}` || `ה${other}` === name)))
+    .slice(0, 3);
+
+  const isNarrative = characters.length > 0 || DIALOGUE_CUE_RE.test(plainFull);
+  const opening = sentences[0];
+  const middle = sentences[Math.floor(sentences.length / 2)] || opening;
+  const ending = sentences.at(-1) || opening;
+  const problemSent = sentences.find((sent, idx) => idx > 0 && PROBLEM_CUE_RE.test(stripNikud(sent)))
+    || sentences.find((sent) => PROBLEM_CUE_RE.test(stripNikud(sent)))
+    || null;
+  const titleLabel = cleanTitle ? ` "${cleanTitle}"` : '';
+
+  const questions = [];
+
+  // Q1 (Literal): Setting / characters / opening event
+  if (place && characters.length) {
+    questions.push({
+      type: 'literal',
+      question: `היכן מתרחש הקטע${titleLabel}, ומי הדמויות שפועלות בו?`,
+      answer: `מקום: ${place} · דמויות: ${characters.join(', ')}`,
+    });
+  } else if (time && characters.length) {
+    questions.push({
+      type: 'literal',
+      question: `מתי מתרחש הקטע${titleLabel}, ומי הדמויות שפועלות בו?`,
+      answer: `זמן: ${time} · דמויות: ${characters.join(', ')}`,
+    });
+  } else if (characters.length >= 2) {
+    questions.push({
+      type: 'literal',
+      question: `מי הדמויות המרכזיות בקטע${titleLabel}, ומה קורה ביניהן בהתחלה?`,
+      answer: `${characters.join(', ')} — "${trimQuote(opening)}"`,
+    });
+  } else {
+    questions.push({
+      type: 'literal',
+      question: `מה מתואר בתחילת הקטע${titleLabel}?`,
+      answer: trimQuote(opening),
+    });
+  }
+
+  // Q2 (Literal): Specific dialogue / request / concrete detail from the text
+  const quoteMatch = sentences.slice(0, 4).join(' ').match(/["״]([^"״]{4,90})["״]/);
+  if (firstAsk) {
+    const replyIdx = sentences.indexOf(firstAsk.sentence) + 1;
+    const replySent = sentences[replyIdx];
+    questions.push({
+      type: 'literal',
+      question: `מה ${firstAsk.verb} ${firstAsk.actor} בקטע, ומה הייתה התגובה?`,
+      answer: trimQuote(replySent ? `${firstAsk.sentence} ← ${replySent}` : firstAsk.sentence, 145),
+    });
+  } else if (firstRequest) {
+    const nextIdx = sentences.indexOf(firstRequest.sentence) + 1;
+    const nextSent = sentences[nextIdx];
+    questions.push({
+      type: 'literal',
+      question: `מה ${firstRequest.verb} ${firstRequest.actor} בקטע, ומה קרה מיד לאחר מכן?`,
+      answer: trimQuote(nextSent ? `${firstRequest.sentence} ← ${nextSent}` : firstRequest.sentence, 145),
+    });
+  } else if (quoteMatch) {
+    questions.push({
+      type: 'literal',
+      question: `איזה פרט או אמירה מרכזית מופיעים בקטע, ומי אמר/ה אותם?`,
+      answer: trimQuote(middle),
+    });
+  } else if (sentences.length >= 2) {
+    questions.push({
+      type: 'literal',
+      question: `אילו פרטים או פעולות נוספות מתוארים בהמשך הקטע?`,
+      answer: trimQuote(middle !== opening ? middle : ending),
+    });
+  } else {
+    questions.push({
+      type: 'literal',
+      question: `ציינו פרט אחד חשוב שמופיע בקטע.`,
+      answer: trimQuote(opening),
+    });
+  }
+
+  // Q3 (Inferential): Cause/effect, problem/twist, or character feelings
+  if (problemSent) {
+    questions.push({
+      type: 'inferential',
+      question: isNarrative
+        ? 'איזו בעיה, קושי או הפתעה עולים בקטע, ומה אפשר להבין מהם על הדמויות?'
+        : 'איזו תופעה או בעיה עולה בקטע, ומה אפשר להסיק ממנה?',
+      answer: `מתוך הקטע: "${trimQuote(problemSent)}"`,
+    });
+  } else if (isNarrative && sentences.length >= 2) {
+    questions.push({
+      type: 'inferential',
+      question: 'מה לדעתך הרגישו הדמויות בסיום הקטע, ואיך אפשר לדעת זאת מתוך הכתוב?',
+      answer: `סיום הקטע: "${trimQuote(ending)}"`,
+    });
+  } else {
+    questions.push({
+      type: 'inferential',
+      question: `מהו הרעיון המרכזי של הקטע${titleLabel}, ומה אפשר להבין מעבר לכתוב במפורש?`,
+      answer: trimQuote(ending),
+    });
+  }
+
+  // Q4 (Evaluative): Personal judgment, advice, or takeaway
+  if (isNarrative) {
+    questions.push({
+      type: 'evaluative',
+      question: `אילו היית במקום אחת הדמויות בקטע${titleLabel}, כיצד היית פועל/ת ומדוע?`,
+      answer: 'עמדה אישית מנומקת המתחברת למתרחש בקטע',
+    });
+  } else {
+    questions.push({
+      type: 'evaluative',
+      question: `איזה פרט או רעיון מהקטע${titleLabel} היה הכי מעניין או חשוב בעיניך, ומדוע?`,
+      answer: 'נימוק אישי המתבסס על תוכן הקטע',
+    });
+  }
+
+  return questions;
+}
+
 // ---------- Automatic error-pattern analysis from teacher text marks ----------
 
 const FINAL_TO_BASE = { ך: 'כ', ם: 'מ', ן: 'נ', ף: 'פ', ץ: 'צ' };

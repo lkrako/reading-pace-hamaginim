@@ -9,6 +9,7 @@ import {
   gradeNormFor,
   classifyAgainstNorm,
   suggestComprehensionLevel,
+  generateComprehensionQuestions,
   analyzeErrorProfile,
   buildFourDimProfile,
   classifyInstructionalGroup,
@@ -110,6 +111,16 @@ test('suggestComprehensionLevel calibrates 1-6 scores fairly across literal and 
   assert.equal(suggestComprehensionLevel(qs, ['full', 'partial', 'partial']).level, 4);
   assert.equal(suggestComprehensionLevel(qs, ['full', 'full', 'partial']).level, 5);
   assert.equal(suggestComprehensionLevel(qs, ['full', 'full', 'full']).level, 6);
+});
+
+test('generateComprehensionQuestions builds 4 tailored Hebrew questions across all 3 levels', () => {
+  const story = 'בְּבֵית הַקָּפֶה\nשָׁפָן אֶחָד נִכְנַס בָּעֶרֶב אֶל בֵּית הַקָּפֶה וְשָׁאַל אֶת בַּעַל בֵּית הַקָּפֶה: "יֵשׁ לְךָ מִיץ גֶּזֶר?"\nעָנָה בַּעַל בֵּית הַקָּפֶה: "לֹא, אֵין לִי מִיץ גֶּזֶר".';
+  const generated = generateComprehensionQuestions('בבית הקפה', story);
+  assert.equal(generated.length, 4);
+  assert.deepEqual(generated.map((q) => q.type), ['literal', 'literal', 'inferential', 'evaluative']);
+  assert.ok(generated[0].question.includes('בבית הקפה'));
+  assert.ok(generated[0].answer.includes('בבית הקפה'));
+  assert.ok(generated.every((q) => q.question.length >= 10 && q.answer));
 });
 
 test('buildFourDimProfile builds 4D timeline, detects speed-accuracy gap, and compares repeated texts', () => {
@@ -265,6 +276,23 @@ test('text library stores comprehension questions and lets staff update them eve
   assert.equal((await call('PUT', `/api/texts/${textId}`, {
     title: 'בוקר בבית הספר', content, comprehension_questions: tooMany,
   })).status, 400);
+
+  // Creating a text WITHOUT manual questions automatically generates & saves 4 tailored questions!
+  const autoText = await call('POST', '/api/texts', {
+    title: 'השועל והחסידה',
+    level: 'כיתה ג׳',
+    content: 'שועל אחד פנה באדיבות לחסידה והזמין אותה לארוחה. ניקרה החסידה בצלחת, ולא יכלה לאכול.',
+  });
+  assert.equal(autoText.status, 200);
+  const autoFetched = await call('GET', `/api/texts/${autoText.data.id}`);
+  assert.equal(autoFetched.data.text.comprehension_questions.length, 4);
+  assert.equal(autoFetched.data.text.questions_auto, false);
+
+  // Legacy texts with NULL comprehension_questions also get automatic questions on GET!
+  await db.query('UPDATE texts SET comprehension_questions = NULL WHERE id = $1', [autoText.data.id]);
+  const legacyFetched = await call('GET', `/api/texts/${autoText.data.id}`);
+  assert.equal(legacyFetched.data.text.comprehension_questions.length, 4);
+  assert.equal(legacyFetched.data.text.questions_auto, true);
 });
 
 test('staff student card includes 4D profile & error analysis; parent link strictly excludes them', async () => {

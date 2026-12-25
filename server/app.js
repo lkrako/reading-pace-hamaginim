@@ -19,7 +19,7 @@ import { isStaffListener, isFamilyListener } from '../public/scales.js';
 import { pickCentralSentence, splitSentenceWords } from '../public/hebrew-words.js';
 import {
   analyzeErrorProfile, buildFourDimProfile, classifyInstructionalGroup,
-  computeAttentionImpact, COMPREHENSION_QUESTION_TYPES,
+  computeAttentionImpact, COMPREHENSION_QUESTION_TYPES, generateComprehensionQuestions,
 } from '../public/pedagogy.js';
 const TOKEN_RE = /^[A-Za-z0-9_-]{32}$/;
 
@@ -263,8 +263,15 @@ function validatePyramidSentence(raw) {
   return s.replace(/\s+/g, ' ');
 }
 
-function validateComprehensionQuestions(raw) {
-  if (raw === undefined || raw === null || raw === '') return null;
+function validateComprehensionQuestions(raw, { autoTitle, autoContent } = {}) {
+  if (raw === undefined) {
+    if (autoContent) {
+      const generated = generateComprehensionQuestions(autoTitle, autoContent);
+      return generated.length ? JSON.stringify(generated) : null;
+    }
+    return null;
+  }
+  if (raw === null || raw === '') return '[]';
   let arr = raw;
   if (typeof raw === 'string') {
     try { arr = JSON.parse(raw); } catch { throw new HttpError(400, 'רשימת שאלות ההבנה לא תקינה'); }
@@ -280,15 +287,18 @@ function validateComprehensionQuestions(raw) {
     const answer = typeof item === 'object' ? str(item?.answer, 280) : null;
     out.push({ type, question, ...(answer ? { answer } : {}) });
   }
-  return out.length ? JSON.stringify(out) : null;
+  return JSON.stringify(out);
 }
 
-function parseComprehensionQuestions(raw) {
-  if (!raw) return [];
+function parseComprehensionQuestions(raw, { title, content } = {}) {
+  if (raw === null || raw === undefined) {
+    if (content) return { questions: generateComprehensionQuestions(title, content), auto: true };
+    return { questions: [], auto: false };
+  }
   try {
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch { return []; }
+    return { questions: Array.isArray(parsed) ? parsed : [], auto: false };
+  } catch { return { questions: [], auto: false }; }
 }
 
 const toIsraelDate = (ts) => (ts ? new Intl.DateTimeFormat('en-CA', {
@@ -1078,46 +1088,59 @@ export function createApp(dbOrPromise, {
   // ----- text library (school staff) -----
   const countWords = (t) => t.replace(/\u05BE/g, ' ').split(/\s+/)
     .filter((w) => /[\u05D0-\u05EA0-9A-Za-z]/.test(w)).length;
-  function validateText(b) {
+  function validateText(b, { autoQuestions = false } = {}) {
     const title = str(b.title, 120);
     const content = String(b.content ?? '').replace(/\r\n?/g, '\n').trim().slice(0, 30000);
     if (!title) throw new HttpError(400, 'יש לתת שם לטקסט');
     if (countWords(content) < 3) throw new HttpError(400, 'הטקסט קצר מדי');
+    const qsInput = b.comprehension_questions;
+    const shouldAuto = autoQuestions && (qsInput === undefined || qsInput === null || (Array.isArray(qsInput) && qsInput.length === 0));
     return {
       title, level: str(b.level, 40), content, word_count: countWords(content),
       practice_words: validateTextPracticeWords(b.practice_words),
       pyramid_sentence: validatePyramidSentence(b.pyramid_sentence),
-      comprehension_questions: validateComprehensionQuestions(b.comprehension_questions),
+      comprehension_questions: validateComprehensionQuestions(
+        shouldAuto ? undefined : qsInput,
+        shouldAuto ? { autoTitle: title, autoContent: content } : {},
+      ),
     };
   }
 
   route('GET', '/api/texts', async ({ db }) => {
-    const rows = await db.query(`SELECT t.id, t.title, t.level, t.word_count, t.practice_words, t.pyramid_sentence, t.comprehension_questions, t.active, t.created_at, u.display_name AS created_by_name,
+    const rows = await db.query(`SELECT t.id, t.title, t.level, t.content, t.word_count, t.practice_words, t.pyramid_sentence, t.comprehension_questions, t.active, t.created_at, u.display_name AS created_by_name,
         (SELECT count(*)::int FROM readings r WHERE r.text_id = t.id) AS times_read
       FROM texts t LEFT JOIN users u ON u.id = t.created_by ORDER BY t.active DESC, t.created_at DESC`);
     return {
-      texts: rows.map((t) => ({
-        ...t,
-        practice_words: parseTextPracticeWords(t.practice_words),
-        comprehension_questions: parseComprehensionQuestions(t.comprehension_questions),
-      })),
+      texts: rows.map((t) => {
+        const parsed = parseComprehensionQuestions(t.comprehension_questions, { title: t.title, content: t.content });
+        const row = { ...t };
+        delete row.content;
+        return {
+          ...row,
+          practice_words: parseTextPracticeWords(t.practice_words),
+          comprehension_questions: parsed.questions,
+          questions_auto: parsed.auto,
+        };
+      }),
     };
   });
 
   route('GET', '/api/texts/(\\d+)', async ({ db, params }) => {
     const t = await db.one('SELECT id, title, level, content, word_count, practice_words, pyramid_sentence, comprehension_questions, active FROM texts WHERE id = $1', [Number(params[0])]);
     if (!t) throw new HttpError(404, 'הטקסט לא נמצא');
+    const parsed = parseComprehensionQuestions(t.comprehension_questions, { title: t.title, content: t.content });
     return {
       text: {
         ...t,
         practice_words: parseTextPracticeWords(t.practice_words),
-        comprehension_questions: parseComprehensionQuestions(t.comprehension_questions),
+        comprehension_questions: parsed.questions,
+        questions_auto: parsed.auto,
       },
     };
   });
 
   route('POST', '/api/texts', { maxBody: 200_000 }, async ({ db, body, user }) => {
-    const t = validateText(body);
+    const t = validateText(body, { autoQuestions: true });
     const row = await db.one(
       `INSERT INTO texts (title, level, content, word_count, practice_words, pyramid_sentence, comprehension_questions, created_by)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,

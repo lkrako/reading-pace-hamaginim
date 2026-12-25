@@ -2248,14 +2248,20 @@ function textForm(initial, onSaved, { focusQuestions = false } = {}) {
     content.value = (await readTextFile(f)).trim();
     if (!form.elements.title.value) form.elements.title.value = f.name.replace(/\.[^.]+$/, '');
     renderStdWords();
+    qEditor.autoGenerateIfEmpty();
   } });
 
-  const qEditor = comprehensionQuestionsEditor(initial?.comprehension_questions || []);
+  const titleInput = h('input', { name: 'title', required: true, maxLength: 120, value: initial?.title || '' });
+  const qEditor = comprehensionQuestionsEditor(initial?.comprehension_questions || [], {
+    getTitle: () => titleInput.value,
+    getContent: () => content.value,
+    isAuto: !!initial?.questions_auto,
+  });
 
   const form = h('form', { class: 'grid' },
     h('h2', {}, initial ? 'עריכת טקסט' : 'טקסט חדש'),
     h('div', { class: 'form-grid' },
-      h('label', {}, 'שם הטקסט', h('input', { name: 'title', required: true, maxLength: 120, value: initial?.title || '' })),
+      h('label', {}, 'שם הטקסט', titleInput),
       h('label', {}, 'רמה / שכבה (לא חובה)', h('input', { name: 'level', maxLength: 40, value: initial?.level || '', placeholder: 'לדוגמה: כיתה ב׳' }))),
     used ? h('p', { class: 'warn-note small' }, 'כבר הקריאו את הטקסט הזה, ולכן אי אפשר לשנות את התוכן שלו. אפשר לשנות שם, רמה, שאלות הבנה, משפט פירמידה ומילות אימון קבועות.')
       : h('div', { class: 'row' }, h('button', { type: 'button', onclick: () => file.click() }, '📂 העלאת קובץ טקסט (.txt)'),
@@ -2342,7 +2348,11 @@ async function textsView() {
         h('td', {}, t.level || '—'),
         h('td', {}, t.word_count),
         h('td', {}, t.comprehension_questions?.length
-          ? h('button', { class: 'link small', onclick: () => open(t, { focusQuestions: true }) }, `❓ ${t.comprehension_questions.length} שאלות`)
+          ? h('button', {
+            class: 'link small',
+            title: t.questions_auto ? 'נוצרו אוטומטית מהטקסט — לחצו לצפייה או עריכה' : 'שאלות שמורות — לחצו לעריכה',
+            onclick: () => open(t, { focusQuestions: true }),
+          }, `❓ ${t.comprehension_questions.length} שאלות${t.questions_auto ? ' ✨' : ''}`)
           : h('button', { class: 'link small', onclick: () => open(t, { focusQuestions: true }) }, '+ הוספת שאלות')),
         h('td', {},
           t.practice_words?.length || t.pyramid_sentence

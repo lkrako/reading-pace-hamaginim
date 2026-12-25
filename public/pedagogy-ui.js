@@ -12,6 +12,7 @@ import {
   INSTRUCTIONAL_GROUPS,
   extractGradeLetter,
   suggestComprehensionLevel,
+  generateComprehensionQuestions,
   buildParentReportSummary,
 } from '/pedagogy.js';
 
@@ -460,7 +461,7 @@ export function errorProfileSection(student, errorProfile, { onSendTopWords } = 
 
 // ---------- 3. Comprehension Question Bank Editor (Text Library) ----------
 
-export function comprehensionQuestionsEditor(initial = []) {
+export function comprehensionQuestionsEditor(initial = [], { getTitle, getContent, isAuto = false } = {}) {
   const rows = (initial || []).map((q) => ({
     type: q?.type || 'literal',
     question: q?.question || '',
@@ -469,13 +470,15 @@ export function comprehensionQuestionsEditor(initial = []) {
 
   const list = h('div', { class: 'ped-q-editor-list' });
   const countBadge = h('span', { class: 'badge' });
+  const statusNote = h('p', { class: 'small muted', hidden: !isAuto },
+    '✨ השאלות למטה הופקו אוטומטית מהטקסט. אפשר להשתמש בהן כמו שהן, לערוך או ללחוץ שמירה כדי לקבע אותן.');
 
   const render = () => {
     const filled = rows.filter((r) => r.question.trim()).length;
     countBadge.textContent = `${filled} שאלות`;
     countBadge.className = `badge ${filled >= 3 ? 'ok' : ''}`;
     if (!rows.length) {
-      list.replaceChildren(h('p', { class: 'muted small' }, 'עוד לא נוספו שאלות הבנה לטקסט. מומלץ להוסיף 3–4 שאלות (גלוי, משתמע והערכה) כדי להפוך את דירוג ההבנה לאחיד ומהיר.'));
+      list.replaceChildren(h('p', { class: 'muted small' }, 'לחצו "✨ יצירת שאלות אוטומטית מהטקסט" (או שמרו את הטקסט — המערכת תייצר עבורו 4 שאלות הבנה אוטומטית!).'));
       return;
     }
     list.replaceChildren(...rows.map((item, idx) => {
@@ -510,31 +513,37 @@ export function comprehensionQuestionsEditor(initial = []) {
     render();
   };
 
-  const addTemplate = () => {
-    const existingTypes = new Set(rows.map((r) => r.type));
-    for (const t of ['literal', 'inferential', 'evaluative']) {
-      if (!existingTypes.has(t) && rows.length < 8) rows.push({ type: t, question: '', answer: '' });
-    }
-    if (!rows.length) {
-      rows.push({ type: 'literal', question: '', answer: '' }, { type: 'inferential', question: '', answer: '' }, { type: 'evaluative', question: '', answer: '' });
-    }
+  const autoGenerate = () => {
+    const generated = generateComprehensionQuestions(getTitle?.() || '', getContent?.() || '');
+    if (!generated.length) return false;
+    rows.splice(0, rows.length, ...generated.map((q) => ({ type: q.type, question: q.question, answer: q.answer || '' })));
+    statusNote.hidden = false;
     render();
+    return true;
   };
 
   render();
   const el = h('fieldset', { class: 'grid pw-std-fieldset ped-q-fieldset' },
-    h('legend', {}, '❓ בנק שאלות הבנת הנקרא לטקסט (3–4 שאלות מומלצות)'),
+    h('legend', {}, '❓ בנק שאלות הבנת הנקרא לטקסט (נוצר אוטומטית מהטקסט)'),
     h('div', { class: 'row spread' },
-      h('span', { class: 'small muted' }, 'השאלות יופיעו למורה מיד בסיום הקריאה לצד סולם ההבנה (1–6).'),
+      h('span', { class: 'small muted' }, 'המערכת יוצרת אוטומטית 4 שאלות מותאמות לטקסט (גלוי, משתמע והערכה) וניתן לערוך אותן בחופשיות.'),
       countBadge),
+    statusNote,
     list,
     h('div', { class: 'row' },
-      h('button', { type: 'button', onclick: () => addOne('literal') }, '+ הוספת שאלה'),
-      rows.length < 3 ? h('button', { type: 'button', onclick: addTemplate }, '✨ הוספת 3 רמות הבנה (גלוי · משתמע · הערכה)') : null));
+      h('button', {
+        type: 'button',
+        class: rows.length ? '' : 'primary',
+        onclick: () => { autoGenerate(); },
+      }, rows.length ? '✨ יצירת שאלות מחדש מהטקסט' : '✨ יצירת שאלות אוטומטית מהטקסט'),
+      h('button', { type: 'button', onclick: () => addOne('literal') }, '+ הוספת שאלה ידנית')));
 
   el.getQuestions = () => rows
     .map((r) => ({ type: r.type, question: r.question.trim(), ...(r.answer.trim() ? { answer: r.answer.trim() } : {}) }))
     .filter((r) => r.question);
+  el.autoGenerateIfEmpty = () => {
+    if (!rows.some((r) => r.question.trim())) autoGenerate();
+  };
   return el;
 }
 
