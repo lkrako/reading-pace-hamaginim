@@ -189,6 +189,22 @@ export const SCHEMA_FOR_TESTS = [
   `ALTER TABLE practice_sessions ADD CONSTRAINT practice_sessions_game_type_check CHECK (game_type IN ('cards','builder','patterns','flash','pyramid','fluency_grid','missing_vowel','impostor','memory','word_hunter','unvocalized','sentences'))`,
   `CREATE INDEX IF NOT EXISTS practice_sessions_student_idx ON practice_sessions (student_id, id DESC)`,
 
+  // Issued periodic achievement certificates log (staff-only tracking so teachers see who received what and when).
+  `CREATE TABLE IF NOT EXISTS issued_certificates (
+    id              INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    student_id      INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+    opportunity_key TEXT NOT NULL,
+    title           TEXT NOT NULL,
+    subtitle        TEXT NOT NULL,
+    period_from     TEXT CHECK (period_from IS NULL OR period_from ~ '^\\d{4}-\\d{2}-\\d{2}$'),
+    period_to       TEXT CHECK (period_to IS NULL OR period_to ~ '^\\d{4}-\\d{2}-\\d{2}$'),
+    award_date      TEXT NOT NULL CHECK (award_date ~ '^\\d{4}-\\d{2}-\\d{2}$'),
+    summary         TEXT,
+    created_by      INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+  )`,
+  `CREATE INDEX IF NOT EXISTS issued_certificates_student_idx ON issued_certificates (student_id, award_date DESC, id DESC)`,
+
   `CREATE TABLE IF NOT EXISTS migrations (name TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())`,
 
   // v2: finer rating scales (fluency/comprehension 1-4 → 1-6, "how was it" 1-3 → 1-5) and split listener types.

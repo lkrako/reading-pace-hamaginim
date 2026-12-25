@@ -916,6 +916,130 @@ export function createApp(dbOrPromise, {
     };
   });
 
+  // ----- periodic achievement certificates (staff only) -----
+  route('GET', '/api/certificates/data', async ({ db }) => {
+    const today = israelToday();
+    const students = await db.query(`SELECT ${STUDENT_PUBLIC_COLS} FROM students WHERE active = true
+      ORDER BY class_name NULLS LAST, first_name, last_name`);
+    const readingRows = await db.query(`
+      SELECT r.id, r.student_id, r.read_on, r.source, r.listener_type, r.listener_name, r.minutes,
+             r.book_title, r.pages, r.timed_words, r.timed_seconds, r.errors, r.fluency, r.comprehension,
+             r.enjoyment, r.text_id, t.title AS text_title
+      FROM readings r
+      JOIN students s ON s.id = r.student_id
+      LEFT JOIN texts t ON t.id = r.text_id
+      WHERE s.active = true
+      ORDER BY r.read_on ASC, r.id ASC`);
+    const readingsBy = new Map();
+    for (const row of readingRows) {
+      if (!readingsBy.has(row.student_id)) readingsBy.set(row.student_id, []);
+      readingsBy.get(row.student_id).push(withWcpm(row));
+    }
+
+    const practiceSessionRows = await db.query(`
+      SELECT ps.id, ps.student_id, ps.game_type, ps.difficulty, ps.points, ps.correct_count, ps.total_count, ps.played_on
+      FROM practice_sessions ps
+      JOIN students s ON s.id = ps.student_id
+      WHERE s.active = true
+      ORDER BY ps.played_on ASC, ps.id ASC`);
+    const practiceSessionsBy = new Map();
+    for (const row of practiceSessionRows) {
+      if (!practiceSessionsBy.has(row.student_id)) practiceSessionsBy.set(row.student_id, []);
+      practiceSessionsBy.get(row.student_id).push(row);
+    }
+
+    const practiceWordRows = await db.query(`
+      SELECT pw.student_id,
+             COUNT(*) FILTER (WHERE pw.status = 'active')::int AS active_count,
+             COUNT(*) FILTER (WHERE pw.status = 'mastered' OR pw.mastery >= 3)::int AS mastered_count
+      FROM practice_words pw
+      JOIN students s ON s.id = pw.student_id
+      WHERE s.active = true
+      GROUP BY pw.student_id`);
+    const practiceWordsBy = new Map(practiceWordRows.map((r) => [r.student_id, r]));
+
+    const issuedRows = await db.query(`
+      SELECT c.*, COALESCE(u.display_name, u.email) AS created_by_name
+      FROM issued_certificates c
+      JOIN students s ON s.id = c.student_id
+      LEFT JOIN users u ON u.id = c.created_by
+      WHERE s.active = true
+      ORDER BY c.award_date DESC, c.id DESC`);
+    const issuedBy = new Map();
+    for (const row of issuedRows) {
+      if (!issuedBy.has(row.student_id)) issuedBy.set(row.student_id, []);
+      issuedBy.get(row.student_id).push(row);
+    }
+
+    return {
+      today,
+      students: students.map((s) => {
+        const sReadings = readingsBy.get(s.id) || [];
+        const pWords = practiceWordsBy.get(s.id) || { active_count: 0, mastered_count: 0 };
+        return {
+          ...s,
+          stats: computeStats(sReadings, s),
+          readings: sReadings,
+          practice_sessions: practiceSessionsBy.get(s.id) || [],
+          practice_words_summary: pWords,
+          issued_certificates: (issuedBy.get(s.id) || []).slice(0, 12),
+        };
+      }),
+      recent_issued: issuedRows.slice(0, 40),
+    };
+  });
+
+  route('GET', '/api/students/(\\d+)/certificates', async ({ db, params }) => {
+    const student = await loadStudent(db, params[0]);
+    const items = await db.query(`
+      SELECT c.*, COALESCE(u.display_name, u.email) AS created_by_name
+      FROM issued_certificates c
+      LEFT JOIN users u ON u.id = c.created_by
+      WHERE c.student_id = $1
+      ORDER BY c.award_date DESC, c.id DESC`, [student.id]);
+    const practice_sessions = await db.query(`
+      SELECT id, game_type, difficulty, points, correct_count, total_count, played_on
+      FROM practice_sessions WHERE student_id = $1
+      ORDER BY played_on ASC, id ASC`, [student.id]);
+    return { items, practice_sessions };
+  });
+
+  route('POST', '/api/certificates/issued', async ({ db, body, user }) => {
+    const rawItems = Array.isArray(body?.items) ? body.items : [body];
+    if (!rawItems.length || rawItems.length > 200) throw new HttpError(400, 'יש לבחור לפחות תעודה אחת לרישום');
+    const saved = [];
+    for (const item of rawItems) {
+      const studentId = int(item?.student_id, { min: 1, max: 1e9, name: 'תלמיד/ה' });
+      if (!studentId) throw new HttpError(400, 'חסר מזהה תלמיד/ה');
+      const st = await db.one('SELECT id FROM students WHERE id = $1', [studentId]);
+      if (!st) throw new HttpError(404, 'התלמיד/ה לא נמצא/ה');
+      const opportunityKey = str(item?.opportunity_key, 40);
+      const title = str(item?.title, 120);
+      const subtitle = str(item?.subtitle, 220);
+      const awardDate = str(item?.award_date, 10);
+      const periodFrom = str(item?.period_from, 10);
+      const periodTo = str(item?.period_to, 10);
+      const summary = str(item?.summary, 300);
+      if (!opportunityKey || !title || !subtitle) throw new HttpError(400, 'חסרים פרטי תעודה');
+      if (!awardDate || !isDate(awardDate)) throw new HttpError(400, 'תאריך הענקת תעודה לא תקין');
+      if (periodFrom && !isDate(periodFrom)) throw new HttpError(400, 'תאריך התחלת תקופה לא תקין');
+      if (periodTo && !isDate(periodTo)) throw new HttpError(400, 'תאריך סיום תקופה לא תקין');
+      const row = await db.one(`
+        INSERT INTO issued_certificates (student_id, opportunity_key, title, subtitle, period_from, period_to, award_date, summary, created_by)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *`,
+      [studentId, opportunityKey, title, subtitle, periodFrom, periodTo, awardDate, summary, user.id]);
+      saved.push(row);
+    }
+    return { items: saved };
+  });
+
+  route('DELETE', '/api/certificates/issued/(\\d+)', async ({ db, params }) => {
+    const cur = await db.one('SELECT id FROM issued_certificates WHERE id = $1', [Number(params[0])]);
+    if (!cur) throw new HttpError(404, 'רשומת התעודה לא נמצאה');
+    await db.query('DELETE FROM issued_certificates WHERE id = $1', [cur.id]);
+    return { ok: true };
+  });
+
   route('POST', '/api/students/(\\d+)/attention', async ({ db, params, body, user }) => {
     const student = await loadStudent(db, params[0]);
     if (!student.active) throw new HttpError(400, 'אפשר לפתוח מעקב רק לתלמיד/ה פעיל/ה');
