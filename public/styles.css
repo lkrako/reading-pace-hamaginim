@@ -2831,6 +2831,72 @@ body.share-page img { width: 100%; height: auto; border-radius: 22px; box-shadow
   }
 }
 
+/* Staff student card banner: kids & book on the left, clean open canvas on the right (RTL start) for student details */
+.staff-student-hero {
+  position: relative;
+  width: 100%;
+  background: #edf2e2;
+  overflow: hidden;
+}
+.staff-student-img {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 2000 / 476;
+  object-fit: cover;
+  object-position: left center;
+}
+.staff-student-overlay {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  width: 53%;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-start;
+  gap: .32rem;
+  padding: 1.15rem 1.65rem;
+}
+.staff-student-overlay h1 {
+  margin: .1rem 0 0;
+  font-size: clamp(1.55rem, 3.2vw, 2.1rem);
+  color: var(--ink);
+  line-height: 1.18;
+}
+.staff-student-overlay .staff-banner-sub {
+  color: #364b5e;
+  font-weight: 600;
+}
+.staff-student-overlay .staff-banner-note {
+  margin-top: .15rem;
+  max-width: 44ch;
+}
+.staff-student-bar {
+  justify-content: flex-end;
+  padding: .8rem 1.35rem;
+}
+@media (max-width: 720px) {
+  .staff-student-hero {
+    display: flex;
+    flex-direction: column;
+  }
+  .staff-student-img {
+    aspect-ratio: 16 / 6.6;
+    object-position: left center;
+  }
+  .staff-student-overlay {
+    position: static;
+    width: 100%;
+    padding: .95rem 1.05rem .85rem;
+    background: linear-gradient(180deg, #eff3e4 0%, var(--paper) 100%);
+  }
+  .staff-student-bar {
+    justify-content: flex-start;
+    padding: .8rem 1rem;
+  }
+}
+
 @media print {
   body { background: #fff !important; }
   .topbar, .site-footer, #toast, .no-print { display: none !important; }
