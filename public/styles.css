@@ -2774,11 +2774,37 @@ body.share-page img { width: 100%; height: auto; border-radius: 22px; box-shadow
   font-size: clamp(1.35rem, 2.8vw, 1.7rem);
   color: var(--ink);
 }
+.staff-banner-title-row {
+  gap: .55rem;
+  margin-bottom: .2rem;
+}
+.staff-banner-title-row h1 {
+  margin: 0;
+}
+.staff-rank-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: .35rem;
+  padding: .2rem .75rem;
+  border-radius: 999px;
+  background: var(--brand-soft);
+  color: var(--brand-dark);
+  border: 1px solid #f0d38c;
+  font-family: var(--font-display);
+  font-size: .84rem;
+  font-weight: 700;
+}
 .staff-banner-sub {
   margin: 0;
   font-size: .9rem;
   color: var(--muted);
   font-weight: 500;
+}
+.staff-banner-note {
+  margin: .35rem 0 0;
+  font-size: .86rem;
+  color: var(--brand-dark);
+  font-weight: 600;
 }
 .staff-banner-actions {
   display: flex;
