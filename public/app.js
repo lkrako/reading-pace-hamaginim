@@ -22,6 +22,8 @@ import {
   comprehensionAssessmentBox, attentionImpactBox, openParentReportModal, mappingView,
 } from '/pedagogy-ui.js';
 import { COMPREHENSION_QUESTION_TYPES } from '/pedagogy.js';
+import { openStudentCertificateModal, studentCertificatesDockPanel, certificatesView } from '/certificates-ui.js';
+import { evaluateStudentOpportunities, resolvePeriod } from '/certificates.js';
 
 /** Gendered Hebrew: g(student, 'קרא', 'קראה') → by the student's gender, or 'קרא/ה' when unknown. */
 const g = (st, m, f, both = `${m}/${f}`) => (st?.gender === 'f' ? f : st?.gender === 'm' ? m : both);
@@ -1554,6 +1556,7 @@ function renderNav() {
   const items = h('div', { class: 'nav-items', id: 'nav-items' },
     h('span', { class: 'who' }, me.display_name || me.email),
     link('#/', 'תלמידים'),
+    link('#/certificates', 'תעודות'),
     link('#/attention', 'תשומת לב השבוע'),
     link('#/mapping', 'מיפוי כיתתי'),
     link('#/texts', 'טקסטים'),
@@ -1725,6 +1728,7 @@ async function dashboard() {
           h('h1', {}, 'כרטיסי קריאה'),
           h('p', { class: 'staff-hero-sub' }, `${active.length} תלמידים פעילים · ${readThisWeek} קראו השבוע · ${metGoal} עמדו ביעד`)),
         h('div', { class: 'staff-hero-actions' },
+          h('a', { class: 'cta-secondary', href: '#/certificates' }, '🏆 הנפקת תעודות'),
           h('a', { class: 'cta-secondary', href: '#/attention' }, '♡ למי כדאי לשים לב השבוע?'),
           h('a', { class: 'cta-secondary', href: '#/mapping' }, '📊 מיפוי כיתתי'),
           h('button', { class: 'cta', onclick: () => studentForm(null, (r) => { location.hash = `#/student/${r.id}`; }) }, '+ תלמיד/ה חדש/ה')))),
@@ -1867,12 +1871,46 @@ function studentPracticeSection(st, readings, practice, { onOpenPicker, onOpenPy
 }
 
 async function studentView(id, { prevEarned = null, promptReading = null, openPanel = null } = {}) {
-  const [{ student: st, readings, stats, practice, error_profile, profile_4d, instructional_group }, attention] = await Promise.all([
-    api('GET', `/api/students/${id}`), api('GET', `/api/students/${id}/attention`),
+  const [{ student: st, readings, stats, practice, error_profile, profile_4d, instructional_group }, attention, certData] = await Promise.all([
+    api('GET', `/api/students/${id}`),
+    api('GET', `/api/students/${id}/attention`),
+    api('GET', `/api/students/${id}/certificates`),
   ]);
   const achievements = computeAchievements(readings, st, stats);
   const earned = earnedIds(achievements);
   let activePanel = openPanel;
+  const todayStrIso = todayIso();
+  const certWeekEval = evaluateStudentOpportunities({
+    student: st,
+    readings,
+    stats,
+    practiceSessions: certData?.practice_sessions || [],
+    practiceWordsSummary: {
+      active_count: practice?.stats?.active_count || 0,
+      mastered_count: practice?.stats?.mastered_count || 0,
+    },
+    issuedCertificates: certData?.items || [],
+    period: resolvePeriod('this_week', todayStrIso),
+    todayIso: todayStrIso,
+  });
+  const openCertStudio = (initialOpportunityKey = null) => openStudentCertificateModal({
+    student: st,
+    readings,
+    stats,
+    practiceSessions: certData?.practice_sessions || [],
+    practiceWordsSummary: {
+      active_count: practice?.stats?.active_count || 0,
+      mastered_count: practice?.stats?.mastered_count || 0,
+    },
+    issuedCertificates: certData?.items || [],
+    initialOpportunityKey,
+    todayIso: todayStrIso,
+    api,
+    openModal,
+    closeModal,
+    toast,
+    onIssued: (updated) => { certData.items = updated; },
+  });
   // After saving a reading: reload and announce any sticker/level it unlocked.
   const reload = (extra = {}) => studentView(id, { prevEarned: earned, openPanel: activePanel, ...extra });
   const openPicker = (reading = null, text = null) => openWordPickerModal({
@@ -1989,6 +2027,22 @@ async function studentView(id, { prevEarned = null, promptReading = null, openPa
       render: () => studentAttention(st, attention, () => studentView(id, { openPanel: activePanel })),
     },
     {
+      key: 'certificates',
+      icon: '🏆',
+      title: 'תעודות הוקרה תקופתיות',
+      meta: `${certWeekEval.opportunities.length} הזדמנויות · ${(certData?.items || []).length} הונפקו`,
+      tone: certWeekEval.eligibleRecommended ? 'ok' : '',
+      render: () => studentCertificatesDockPanel({
+        student: st,
+        readings,
+        stats,
+        practice,
+        certData,
+        todayIso: todayStrIso,
+        onOpenStudio: openCertStudio,
+      }),
+    },
+    {
       key: 'stickers',
       icon: '🏅',
       title: 'אלבום המדבקות',
@@ -2073,6 +2127,11 @@ async function studentView(id, { prevEarned = null, promptReading = null, openPa
             st.wcpm_goal && `יעד קצב ${st.wcpm_goal}`, st.weekly_minutes_goal && `יעד שבועי ${st.weekly_minutes_goal} דק׳`].filter(Boolean).join(' · ')),
           st.notes ? h('p', { class: 'staff-hero-note' }, '📝 ', st.notes) : null),
         h('div', { class: 'staff-hero-actions' },
+          h('button', {
+            type: 'button',
+            class: 'cta-secondary',
+            onclick: () => openCertStudio(null),
+          }, '🏆 הנפקת תעודה'),
           h('button', {
             type: 'button',
             class: 'cta-secondary',
@@ -2573,6 +2632,11 @@ async function renderMappingPage() {
   $app.replaceChildren(...nodes);
 }
 
+async function renderCertificatesPage() {
+  const nodes = await certificatesView({ api, openModal, closeModal, toast });
+  $app.replaceChildren(...nodes);
+}
+
 // ---------- router ----------
 
 async function route() {
@@ -2593,6 +2657,7 @@ async function route() {
     else if (hash === '#/texts') await textsView();
     else if (hash === '#/attention') await attentionView();
     else if (hash === '#/mapping') await renderMappingPage();
+    else if (hash === '#/certificates') await renderCertificatesPage();
     else await dashboard();
     window.scrollTo(0, 0);
   } catch (e) {
