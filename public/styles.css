@@ -2736,6 +2736,75 @@ body.share-page img { width: 100%; height: auto; border-radius: 22px; box-shadow
 .report-footer { border-top: 1px solid var(--line); padding-top: .65rem; text-align: center; }
 
 /* Print layout for both Staff Meeting Mapping & Parent-Conference Report */
+/* ===================== staff dashboard illustrated banner ===================== */
+.staff-banner-card {
+  border-radius: 24px;
+  overflow: hidden;
+  margin-bottom: 1.25rem;
+  background: var(--paper);
+  border: 1.5px solid var(--line);
+  box-shadow: 0 4px 0 #e3d6be, 0 18px 34px -22px rgba(20, 43, 68, 0.28);
+}
+.staff-banner-media {
+  position: relative;
+  width: 100%;
+  background: #8cc268;
+  overflow: hidden;
+}
+.staff-banner-img {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 2000 / 476;
+  object-fit: cover;
+  object-position: center;
+}
+.staff-banner-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .85rem 1.1rem;
+  flex-wrap: wrap;
+  padding: .95rem 1.35rem 1rem;
+  background: var(--paper);
+  border-top: 1.5px solid var(--line);
+}
+.staff-banner-meta h1 {
+  margin: 0 0 .15rem;
+  font-size: clamp(1.35rem, 2.8vw, 1.7rem);
+  color: var(--ink);
+}
+.staff-banner-sub {
+  margin: 0;
+  font-size: .9rem;
+  color: var(--muted);
+  font-weight: 500;
+}
+.staff-banner-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .5rem;
+}
+.staff-banner-actions .btn {
+  padding: .56rem .95rem;
+  font-size: .9rem;
+  background: #ffffff;
+}
+.staff-banner-actions .cta {
+  padding: .62rem 1.15rem;
+  font-size: .95rem;
+}
+@media (max-width: 640px) {
+  .staff-banner-img {
+    min-height: 128px;
+    object-position: 54% center;
+  }
+  .staff-banner-bar {
+    padding: .85rem .95rem .9rem;
+  }
+}
+
 @media print {
   body { background: #fff !important; }
   .topbar, .site-footer, #toast, .no-print { display: none !important; }
