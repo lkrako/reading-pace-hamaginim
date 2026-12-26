@@ -2897,6 +2897,99 @@ body.share-page img { width: 100%; height: auto; border-radius: 22px; box-shadow
   }
 }
 
+/* Personal student card (/p/<token>) illustrated hero using the same peeking-book artwork */
+.fam-banner-hero {
+  border-radius: 26px;
+}
+.fam-banner-overlay {
+  width: 55%;
+  padding: 1rem 1.45rem;
+}
+.fam-banner-overlay .fam-rank-badge-wrap {
+  margin-bottom: .1rem;
+}
+.fam-banner-overlay h1 {
+  font-size: clamp(1.45rem, 3.6vw, 2.05rem);
+  margin: .08rem 0 0;
+  color: var(--ink);
+}
+.fam-banner-encourage {
+  margin: .2rem 0 0;
+  font-size: .95rem;
+  font-weight: 600;
+  color: #364b5e;
+  line-height: 1.45;
+  max-width: 34ch;
+}
+.fam-banner-panel {
+  display: grid;
+  gap: .9rem;
+  padding: 1rem 1.35rem 1.2rem;
+  background: var(--paper);
+  border-top: 1.5px solid var(--line);
+}
+.fam-banner-meter {
+  background: var(--bg);
+  border: 1.5px solid var(--line);
+  border-radius: 16px;
+  padding: .72rem .95rem;
+}
+.fam-banner-meter-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+  flex-wrap: wrap;
+  font-size: .88rem;
+  margin-bottom: .45rem;
+}
+.fam-banner-pts {
+  font-family: var(--font-display);
+  font-weight: 700;
+  color: var(--ink);
+}
+.fam-banner-next {
+  color: var(--brand-dark);
+  font-weight: 700;
+  font-size: .84rem;
+}
+.fam-banner-bar {
+  height: 10px;
+  border-radius: 999px;
+  background: #e9dec8;
+  overflow: hidden;
+}
+.fam-banner-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #f5b942 0%, #1f7a5a 100%);
+  transition: width .5s ease;
+}
+.fam-banner-add {
+  padding: .82rem 1.25rem;
+  border-radius: 16px;
+  font-family: var(--font-display);
+  font-size: 1rem;
+  font-weight: 700;
+  background: var(--good-soft);
+  border-color: #9ad4b8;
+  color: var(--good-dark);
+}
+.fam-banner-add:hover {
+  background: #d8f0e4;
+  border-color: var(--good);
+}
+@media (max-width: 640px) {
+  .fam-banner-overlay {
+    width: 100%;
+    padding: .9rem 1.05rem .75rem;
+  }
+  .fam-banner-panel {
+    padding: .85rem 1rem 1.05rem;
+  }
+}
+
 @media print {
   body { background: #fff !important; }
   .topbar, .site-footer, #toast, .no-print { display: none !important; }

@@ -16,7 +16,7 @@ import { ATTENTION_CATEGORIES, ATTENTION_PRIORITIES, ATTENTION_STATUSES } from '
 import { createVisitReporter } from '/family-visits.js';
 import { analyzeWord, cleanHebrewWord, extractSentenceForWord, extractSentences, rankForPoints, stripNikud } from '/hebrew-words.js';
 import { practiceStationCard, openPracticeStudio, openWordPickerModal, openPyramidPickerModal, starsBar, rankBanner, availableGamesFor } from '/word-practice.js';
-import { stickerMedallion, heroStorybookArt, factEmblem } from '/sticker-art.js';
+import { stickerMedallion, factEmblem } from '/sticker-art.js';
 import {
   fourDimProfileSection, errorProfileSection, comprehensionQuestionsEditor,
   comprehensionAssessmentBox, attentionImpactBox, openParentReportModal, mappingView,
@@ -1464,18 +1464,18 @@ async function familyView(token, { celebrateAfter = false } = {}) {
 
     $nav.replaceChildren(h('span', { class: 'bar-pts-pill' }, `⭐ ${rank.points} נק׳`));
     heroRankBadgeMount.replaceChildren(
-      h('span', { class: 'fam-rank-pill' }, `${rank.icon} דרגה ${rank.level} · ${rank.title}`));
+      h('span', { class: 'staff-rank-pill fam-banner-rank-pill' }, `${rank.icon} דרגה ${rank.level} · ${rank.title}`));
 
     const fill = h('span');
     fill.style.setProperty('width', `${Math.round((rank.next ? rank.next.progress : 1) * 100)}%`);
     heroRankMeterMount.replaceChildren(
-      h('div', { class: 'fam-hero-rank' },
-        h('div', { class: 'fam-hero-rank-top' },
-          h('span', { class: 'fam-hero-pts' }, `⭐ ${rank.points} נקודות`),
-          h('span', { class: 'fam-hero-next' }, rank.next
+      h('div', { class: 'fam-banner-meter' },
+        h('div', { class: 'fam-banner-meter-top' },
+          h('span', { class: 'fam-banner-pts' }, `⭐ ${rank.points} נקודות`),
+          h('span', { class: 'fam-banner-next' }, rank.next
             ? `עוד ${rank.next.remaining} נק׳ לדרגת ${rank.next.title}`
             : '👑 הגעת לדרגה הגבוהה ביותר!')),
-        h('div', { class: 'fam-hero-bar' }, fill)));
+        h('div', { class: 'fam-banner-bar' }, fill)));
 
     const playLabel = activeCount
       ? `▶ מתחילים לתרגל (${activeCount} מילים${pyramidCount ? ' · פירמידה' : ''})`
@@ -1488,7 +1488,7 @@ async function familyView(token, { celebrateAfter = false } = {}) {
       }, playLabel) : null,
       h('button', {
         type: 'button',
-        class: hasGames ? 'cta-secondary' : 'cta',
+        class: hasGames ? 'btn fam-banner-add' : 'cta',
         onclick: add,
       }, '+ הוספת קריאה'),
     ].filter(Boolean));
@@ -1510,12 +1510,20 @@ async function familyView(token, { celebrateAfter = false } = {}) {
   } }, `הצגת כל ${readings.length} הרישומים`) : null;
 
   $app.replaceChildren(
-    h('section', { class: 'fam-hero' },
-      heroStorybookArt(),
-      h('div', { class: 'fam-hero-content' },
-        heroRankBadgeMount,
-        h('h1', {}, `ספר הקריאה של ${st.first_name}`),
-        h('p', { class: 'encourage' }, encouragement(st, stats)),
+    h('section', { class: 'staff-banner-card fam-banner-hero' },
+      h('div', { class: 'staff-student-hero fam-banner-stage' },
+        h('img', {
+          class: 'staff-student-img fam-banner-img',
+          src: '/student-staff-banner.jpg',
+          alt: 'תלמידי בית ספר המגינים חולון קוראים ספר יחד',
+          width: 2000,
+          height: 476,
+        }),
+        h('div', { class: 'staff-student-overlay fam-banner-overlay' },
+          heroRankBadgeMount,
+          h('h1', {}, `ספר הקריאה של ${st.first_name}`),
+          h('p', { class: 'fam-banner-encourage' }, encouragement(st, stats)))),
+      h('div', { class: 'fam-banner-panel' },
         heroRankMeterMount,
         heroActionMount)),
     practiceMount,
