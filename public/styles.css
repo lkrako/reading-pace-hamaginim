@@ -2357,10 +2357,18 @@ body.share-page img { width: 100%; height: auto; border-radius: 22px; box-shadow
   padding: .95rem 1.15rem;
   border-radius: 20px;
 }
+.compact-card-btn .pw-enter-main {
+  flex-wrap: nowrap;
+  flex: 1;
+}
+.compact-card-btn .pw-enter-text {
+  flex: 1;
+}
 .compact-ic {
   width: 42px;
   height: 42px;
   border-radius: 13px;
+  flex: none;
 }
 .compact-end {
   flex: none;
