@@ -1569,7 +1569,7 @@ function renderNav() {
     link('#/mapping', 'מיפוי כיתתי'),
     link('#/texts', 'טקסטים'),
     isAdmin() ? link('#/users', 'הרשאות') : null,
-    h('button', { onclick: async () => { await api('POST', '/api/logout'); me = null; location.hash = '#/'; route(); } }, 'יציאה'));
+    me.open_access ? null : h('button', { onclick: async () => { await api('POST', '/api/logout'); me = null; location.hash = '#/'; route(); } }, 'יציאה'));
   // On mobile the items collapse into a menu opened by this button (hidden on wide screens via CSS).
   const toggle = h('button', { class: 'nav-toggle', 'aria-label': 'תפריט', 'aria-expanded': 'false', 'aria-controls': 'nav-items' },
     h('span', { class: 'burger', 'aria-hidden': 'true' }, h('i'), h('i'), h('i')));

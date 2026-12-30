@@ -321,7 +321,7 @@ const toIsraelDate = (ts) => (ts ? new Intl.DateTimeFormat('en-CA', {
  * @param {Function} [opts.pushSender]    for tests: async (subscriptionRow, payload) => void
  */
 export function createApp(dbOrPromise, {
-  secureCookies = false, ownerEmail = DEFAULT_OWNER_EMAIL, google, publicUrl, devLogin = false, fetchImpl,
+  secureCookies = false, ownerEmail = DEFAULT_OWNER_EMAIL, google, publicUrl, devLogin = false, openAccess = false, fetchImpl,
   push, cronSecret, pushSender, visitDocumentSync,
 } = {}) {
   ownerEmail = ownerEmail.trim().toLowerCase();
@@ -1563,7 +1563,11 @@ ${row ? `<meta property="og:title" content="${title}"><meta property="og:descrip
       if (!matched) throw new HttpError(methodMismatch ? 405 : 404, 'לא נמצא');
 
       const db = await init();
-      const user = await getSessionUser(db, parseCookies(req)[COOKIE]);
+      let user = await getSessionUser(db, parseCookies(req)[COOKIE]);
+      if (!user && openAccess && !matched.public) {
+        const owner = await db.one(`SELECT id, email, display_name, role FROM users WHERE role = 'owner' LIMIT 1`);
+        if (owner) user = { ...owner, open_access: true };
+      }
       if (!matched.public) {
         if (!user || !isStaff(user)) throw new HttpError(401, 'יש להתחבר');
         if (matched.adminOnly && !isAdmin(user)) throw new HttpError(403, 'אין הרשאה');

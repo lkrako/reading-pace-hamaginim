@@ -1,11 +1,43 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createDb } from '../server/db.js';
+import { createApp } from '../server/app.js';
 import { computeStats, wcpmOf } from '../server/stats.js';
 import { attentionSignals } from '../server/attention.js';
 import { seedConferenceData, CONFERENCE_START, CONFERENCE_END } from '../server/seed-conference.js';
 
 const INITIAL_RE = /^[א-ת]\.$/;
+
+async function callApi(app, method, path) {
+  let status = 200;
+  let body = '';
+  const req = { method, url: path, headers: {}, socket: { remoteAddress: '127.0.0.1' } };
+  const res = {
+    headersSent: false,
+    writeHead(code) { status = code; this.headersSent = true; },
+    end(chunk) { body += chunk || ''; },
+  };
+  await app(req, res);
+  return { status, json: body ? JSON.parse(body) : null };
+}
+
+test('openAccess allows direct entry to staff dashboard without login while default mode still requires auth', async () => {
+  const db = await createDb();
+  const protectedApp = createApp(db, { ownerEmail: 'lilach@hamaginim.school' });
+  const rProtected = await callApi(protectedApp, 'GET', '/api/me');
+  assert.equal(rProtected.status, 401);
+
+  const openApp = createApp(db, { ownerEmail: 'lilach@hamaginim.school', openAccess: true });
+  const rOpen = await callApi(openApp, 'GET', '/api/me');
+  assert.equal(rOpen.status, 200);
+  assert.equal(rOpen.json.user.role, 'owner');
+  assert.equal(rOpen.json.user.open_access, true);
+
+  const rStudents = await callApi(openApp, 'GET', '/api/students');
+  assert.equal(rStudents.status, 200);
+  assert.ok(Array.isArray(rStudents.json.students));
+  await db.close();
+});
 
 test('conference seeder creates anonymized initials-only students from 2026-11-01 with realistic gains and 2 flat students', async () => {
   const db = await createDb(); // in-memory PGlite
